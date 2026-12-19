@@ -72,6 +72,7 @@ export class MaynilaEngine {
     const store = useGameStore.getState();
     store.updateFromEngine({ loadingStage: 'Booting Rapier3D WASM physics...' });
     await RAPIER.init();
+    if (this.disposed) return;
 
     store.updateFromEngine({ loadingStage: 'Initializing WebGPU / TSL renderer...' });
     let useNodeMaterials = false;
@@ -87,14 +88,19 @@ export class MaynilaEngine {
       wgpu.setSize(window.innerWidth, window.innerHeight, false);
       wgpu.shadowMap.enabled = true;
       wgpu.toneMapping = THREE.ACESFilmicToneMapping;
-      wgpu.toneMappingExposure = 1.28;
+      wgpu.toneMappingExposure = 1.22;
       await wgpu.init();
+      if (this.disposed) {
+        wgpu.dispose();
+        return;
+      }
 
       const backend = (wgpu as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend;
       this.rendererBackend = backend?.isWebGPUBackend ? 'webgpu' : 'webgl2';
       this.renderer = wgpu;
       useNodeMaterials = true;
     } catch {
+      if (this.disposed) return;
       // Fallback safely to classic WebGLRenderer if WebGPURenderer cannot init
       const gl = new THREE.WebGLRenderer({
         canvas: this.canvas,
@@ -106,11 +112,13 @@ export class MaynilaEngine {
       gl.shadowMap.enabled = true;
       gl.shadowMap.type = THREE.PCFSoftShadowMap;
       gl.toneMapping = THREE.ACESFilmicToneMapping;
-      gl.toneMappingExposure = 1.28;
+      gl.toneMappingExposure = 1.22;
       this.rendererBackend = gl.capabilities.isWebGL2 ? 'webgl2' : 'webgl';
       this.renderer = gl;
       useNodeMaterials = false;
     }
+
+    if (this.disposed) return;
 
     store.updateFromEngine({ loadingStage: 'Generating Manila Bay & Philippine districts...' });
     this.scene = new THREE.Scene();
@@ -157,6 +165,7 @@ export class MaynilaEngine {
       onCycleCamera: () => commandBus.dispatch({ type: 'CYCLE_CAMERA' }),
       onHorn: () => commandBus.dispatch({ type: 'HONK_HORN' }),
       onFlip: () => commandBus.dispatch({ type: 'FLIP_VEHICLE' }),
+      onToggleSunglasses: () => commandBus.dispatch({ type: 'TOGGLE_SUNGLASSES' }),
     });
 
     // Unlock WebAudio on first pointer click inside viewport
@@ -468,6 +477,13 @@ export class MaynilaEngine {
         }
         return;
       }
+      case 'TOGGLE_SUNGLASSES': {
+        const next = cmd.wearing ?? !this.player.wearingSunglasses;
+        this.player.setWearingSunglasses(next);
+        store.showToast(next ? 'Wayfarers: ON' : 'Wayfarers: Tucked on shirt');
+        this.syncUIState();
+        return;
+      }
       case 'IMPORT_SNAPSHOT': {
         this.applySnapshot(cmd.snapshot);
         store.showToast(`Loaded "${cmd.snapshot.name}"`);
@@ -685,6 +701,7 @@ export class MaynilaEngine {
       nearbyVehicleLabel: this.player.nearbyVehicle?.label ?? null,
       isVehicleFlipped: active?.isFlipped() ?? false,
       cameraPreset: this.player.cameraPreset,
+      wearingSunglasses: this.player.wearingSunglasses,
       playerPos: {
         x: this.player.position.x,
         y: this.player.position.y,
@@ -705,6 +722,7 @@ export class MaynilaEngine {
     commandBus.setHandler(null);
     useGameStore.getState().setSnapshotGetter(null);
     this.input?.dispose();
+    this.player?.dispose();
     this.audio.dispose();
     this.traffic?.dispose();
     for (const v of this.vehicles) v.dispose();

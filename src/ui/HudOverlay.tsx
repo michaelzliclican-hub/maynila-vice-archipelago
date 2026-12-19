@@ -167,6 +167,8 @@ export function HudOverlay() {
             <span>Camera Angle</span>
             <span className="font-mono text-amber-200">R</span>
             <span>Flip Vehicle Upright</span>
+            <span className="font-mono text-amber-200">G</span>
+            <span>Toggle Wayfarer Shades</span>
             <span className="font-mono text-amber-200">1 / 2 / 3 / 4</span>
             <span>Sun / Sunset / Rain / Night</span>
             <span className="font-mono text-amber-200">F1</span>

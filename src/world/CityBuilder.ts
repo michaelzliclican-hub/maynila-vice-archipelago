@@ -167,9 +167,10 @@ export function buildCity(
   wheelGroup.add(wheelRotor);
   group.add(wheelGroup);
 
-  // --- 5. Road Network & Crisp Lane Markings ---
-  const stripeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 }));
-  const yellowLineMat = trackMat(new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.55 }));
+  // --- 5. Road Network, Crisp Lane Markings & Zebra Crosswalks ---
+  const stripeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f3ebdc', roughness: 0.55 }));
+  const yellowLineMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e5b84c', roughness: 0.5 }));
+  const curbMat = trackMat(new THREE.MeshStandardMaterial({ color: '#d8cbb8', roughness: 0.78 }));
 
   for (const r of layout.roads) {
     const w = r.axis === 'x' ? r.length : r.width;
@@ -179,12 +180,31 @@ export function buildCity(
     roadMesh.receiveShadow = true;
     group.add(roadMesh);
 
-    // Double yellow center line segments
+    // Subtle light-stone road edge curbs
+    for (const side of [-1, 1]) {
+      const curb = new THREE.Mesh(
+        trackGeo(
+          r.axis === 'z'
+            ? new THREE.BoxGeometry(0.65, 0.16, r.length)
+            : new THREE.BoxGeometry(r.length, 0.16, 0.65),
+        ),
+        curbMat,
+      );
+      curb.position.set(
+        r.axis === 'z' ? r.x + side * (r.width * 0.5 + 0.3) : r.x,
+        0.08,
+        r.axis === 'x' ? r.z + side * (r.width * 0.5 + 0.3) : r.z,
+      );
+      curb.receiveShadow = true;
+      group.add(curb);
+    }
+
+    // Center lane dashes
     const dashCount = Math.floor(r.length / 18);
     const dashGeo = trackGeo(
       r.axis === 'z'
-        ? new THREE.BoxGeometry(0.28, 0.02, 7.5)
-        : new THREE.BoxGeometry(7.5, 0.02, 0.28),
+        ? new THREE.BoxGeometry(0.32, 0.02, 7.5)
+        : new THREE.BoxGeometry(7.5, 0.02, 0.32),
     );
     for (let k = 0; k < dashCount; k++) {
       const offset = -r.length * 0.5 + 10 + k * 18;
@@ -195,6 +215,25 @@ export function buildCity(
         r.axis === 'z' ? r.z + offset : r.z,
       );
       group.add(dash);
+    }
+  }
+
+  // Crisp white zebra crosswalks at every city intersection
+  const cwBarNS = trackGeo(new THREE.BoxGeometry(0.95, 0.025, 3.2));
+  const cwBarEW = trackGeo(new THREE.BoxGeometry(3.2, 0.025, 0.95));
+  for (const ax of layout.nsAvenues) {
+    for (const ez of layout.ewStreets) {
+      for (const s of [-1, 1]) {
+        for (let b = -2; b <= 2; b++) {
+          const barZ = new THREE.Mesh(cwBarNS, stripeMat);
+          barZ.position.set(ax + b * 2.4, 0.105, ez + s * 10.5);
+          group.add(barZ);
+
+          const barX = new THREE.Mesh(cwBarEW, stripeMat);
+          barX.position.set(ax + s * 11.2, 0.105, ez + b * 2.4);
+          group.add(barX);
+        }
+      }
     }
   }
 
@@ -264,6 +303,23 @@ export function buildCity(
       tower.receiveShadow = true;
       group.add(tower);
 
+      // Ground-level cream limestone lobby podium & warm entry canopy
+      const podium = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(b.w + 1.4, 4.8, b.d + 1.4)),
+        materials.promenadeMaterial,
+      );
+      podium.position.set(b.x, 2.4, b.z);
+      podium.castShadow = true;
+      podium.receiveShadow = true;
+      group.add(podium);
+
+      const canopy = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(b.w + 2.4, 0.45, b.d + 2.4)),
+        crownMat,
+      );
+      canopy.position.set(b.x, 5.0, b.z);
+      group.add(canopy);
+
       if (b.style === 'stepped_tower') {
         const crownH = 12;
         const crown = new THREE.Mesh(
@@ -317,14 +373,16 @@ export function buildCity(
         group.add(ring);
       }
     } else {
-      // Colonial heritage building or colorful Poblacion sari-sari shop
+      // Colonial heritage building or colorful Poblacion shop using the warm sunlit concept palette
+      const heritageSwatches = ['#f3ebdc', '#ebcbb0', '#e99f86', '#72b0ad', '#e6c98c'];
+      const swatch = heritageSwatches[Math.abs(Math.floor(b.x * 3 + b.z)) % heritageSwatches.length];
       const baseMat =
         b.style === 'colonial'
           ? materials.oldTownWallMaterial
           : trackMat(
               new THREE.MeshStandardMaterial({
-                color: b.colorHex,
-                roughness: 0.85,
+                color: swatch,
+                roughness: 0.78,
               }),
             );
       const bodyMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(b.w, b.h, b.d)), baseMat);
@@ -333,18 +391,41 @@ export function buildCity(
       bodyMesh.receiveShadow = true;
       group.add(bodyMesh);
 
+      // Architectural cornice molding band & wrought-iron upper balcony rail
+      const cornice = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(b.w + 0.9, 0.55, b.d + 0.9)),
+        materials.promenadeMaterial,
+      );
+      cornice.position.set(b.x, b.h - 0.25, b.z);
+      group.add(cornice);
+
+      if (b.h > 9.5) {
+        const balcony = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(b.w * 0.62, 0.24, 1.5)),
+          materials.promenadeMaterial,
+        );
+        balcony.position.set(b.x, 5.2, b.z + b.d * 0.5 + 0.65);
+        group.add(balcony);
+        const rail = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(b.w * 0.6, 0.85, 0.12)),
+          crownMat,
+        );
+        rail.position.set(b.x, 5.75, b.z + b.d * 0.5 + 1.32);
+        group.add(rail);
+      }
+
       if (b.style === 'colonial') {
         const roof = new THREE.Mesh(
-          trackGeo(new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.72, 4.6, 4)),
+          trackGeo(new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.74, 4.8, 4)),
           roofMat,
         );
         roof.rotation.y = Math.PI * 0.25;
-        roof.position.set(b.x, b.h + 2.2, b.z);
+        roof.position.set(b.x, b.h + 2.3, b.z);
         roof.castShadow = true;
         group.add(roof);
       } else {
         // Colorful striped awning overhang for Poblacion shopfronts
-        const awningMat = trackMat(new THREE.MeshStandardMaterial({ color: b.accentHex, roughness: 0.65 }));
+        const awningMat = trackMat(new THREE.MeshStandardMaterial({ color: b.accentHex, roughness: 0.6 }));
         const awning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(b.w + 1.8, 0.45, b.d + 1.8)), awningMat);
         awning.position.set(b.x, 3.8, b.z);
         group.add(awning);
@@ -448,43 +529,100 @@ export function buildCity(
     world.createCollider(RAPIER.ColliderDesc.cuboid(ramp.width * 0.5, 0.3, slabLen * 0.5).setFriction(0.95), rBody);
   }
 
-  // --- 9. Coconut Palm Trees (Roxas Baywalk & Old Town Plaza) ---
-  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#785438', roughness: 0.92 }));
-  const frondMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2b7a3d', roughness: 0.72, side: THREE.DoubleSide }));
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.42, 1, 7));
-  const frondGeo = trackGeo(new THREE.BoxGeometry(0.85, 0.12, 4.2));
+  // --- 9. Organic Curved Coconut Palm Trees (Curved Tube Trunk + Coconuts + Arched Swaying Fronds) ---
+  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#8f6c4c', roughness: 0.9 }));
+  const frondMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#3b8b64', roughness: 0.65, side: THREE.DoubleSide }),
+  );
+  const frondHighlightMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#4e9a8e', roughness: 0.62, side: THREE.DoubleSide }),
+  );
+  const coconutMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5b3a20', roughness: 0.85 }));
+  const coconutGeo = trackGeo(new THREE.SphereGeometry(0.24, 7, 6));
+
+  // Build reusable gracefully arched palm frond geometry
+  const frondShape = new THREE.Shape();
+  frondShape.moveTo(0, 0);
+  frondShape.quadraticCurveTo(0.42, 1.3, 0.36, 2.8);
+  frondShape.quadraticCurveTo(0.18, 4.1, 0, 4.75);
+  frondShape.quadraticCurveTo(-0.18, 4.1, -0.36, 2.8);
+  frondShape.quadraticCurveTo(-0.42, 1.3, 0, 0);
+  const flatFrond = new THREE.ShapeGeometry(frondShape, 6);
+  // Bend vertices downward into a realistic tropical droop arch
+  const fPos = flatFrond.attributes.position as THREE.BufferAttribute;
+  for (let vi = 0; vi < fPos.count; vi++) {
+    const x = fPos.getX(vi);
+    const y = fPos.getY(vi);
+    const t = y / 4.75;
+    const droopZ = y * 0.92;
+    const droopY = Math.sin(t * Math.PI * 0.82) * 1.15 - t * t * 1.65 - Math.abs(x) * 0.28;
+    fPos.setXYZ(vi, x, droopY, droopZ);
+  }
+  flatFrond.computeVertexNormals();
+  trackGeo(flatFrond);
+
+  // Reusable slender gracefully curved coconut trunk template (normalized height 1.0, slender radius!)
+  const makeCurvedTrunkGeo = (height: number, lean: number): THREE.TubeGeometry => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(lean * 2.2, height * 0.34, 0),
+      new THREE.Vector3(lean * 6.0, height * 0.72, 0),
+      new THREE.Vector3(lean * 9.5, height, 0),
+    ]);
+    const geo = new THREE.TubeGeometry(curve, 10, 0.21, 7, false);
+    const tPos = geo.attributes.position as THREE.BufferAttribute;
+    for (let vi = 0; vi < tPos.count; vi++) {
+      const y = tPos.getY(vi);
+      const t = Math.max(0, Math.min(1, y / height));
+      const pt = curve.getPoint(t);
+      const radiusScale = 1.25 - t * 0.52;
+      tPos.setX(vi, pt.x + (tPos.getX(vi) - pt.x) * radiusScale);
+      tPos.setZ(vi, pt.z + (tPos.getZ(vi) - pt.z) * radiusScale);
+    }
+    geo.computeVertexNormals();
+    return trackGeo(geo);
+  };
+
+  const palmCrowns: Array<{ crown: THREE.Group; phase: number }> = [];
 
   for (const p of layout.palms) {
     const palm = new THREE.Group();
     palm.position.set(p.x, 0, p.z);
-    const pivot = new THREE.Group();
-    pivot.rotation.y = p.leanDir;
-    pivot.rotation.z = p.leanAngle;
+    palm.rotation.y = p.leanDir;
 
-    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-    trunk.scale.set(1, p.height, 1);
-    trunk.position.y = p.height * 0.5;
+    const trunk = new THREE.Mesh(makeCurvedTrunkGeo(p.height, p.leanAngle), trunkMat);
     trunk.castShadow = true;
-    pivot.add(trunk);
+    palm.add(trunk);
 
     const crown = new THREE.Group();
-    crown.position.y = p.height;
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2;
-      const frond = new THREE.Mesh(frondGeo, frondMat);
+    crown.position.set(p.leanAngle * 9.5, p.height, 0);
+
+    // Clustered coconuts nestled beneath fronds
+    for (let c = 0; c < 4; c++) {
+      const ca = (c / 4) * Math.PI * 2;
+      const nut = new THREE.Mesh(coconutGeo, coconutMat);
+      nut.position.set(Math.cos(ca) * 0.32, -0.32, Math.sin(ca) * 0.32);
+      crown.add(nut);
+    }
+
+    // Layered upper & lower drooping tropical palm fronds
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + (i % 2) * 0.16;
+      const frond = new THREE.Mesh(flatFrond, i % 3 === 0 ? frondHighlightMat : frondMat);
       frond.rotation.y = a;
-      frond.rotation.x = 0.38;
-      frond.position.set(Math.sin(a) * 1.9, -0.35, Math.cos(a) * 1.9);
+      frond.rotation.x = i % 2 === 0 ? -0.14 : 0.08;
+      frond.scale.setScalar(0.92 + (i % 3) * 0.11);
       frond.castShadow = true;
       crown.add(frond);
     }
-    pivot.add(crown);
-    palm.add(pivot);
+
+    palm.add(crown);
+    palmCrowns.push({ crown, phase: p.x * 0.1 + p.z * 0.07 });
     group.add(palm);
 
     // Compact trunk collider
     const pBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, 2.5, p.z));
-    world.createCollider(RAPIER.ColliderDesc.cylinder(2.5, 0.45), pBody);
+    world.createCollider(RAPIER.ColliderDesc.cylinder(2.5, 0.42), pBody);
   }
 
   // --- 10. Streetlamps, Market Stalls, Festoon Lights & Billboards ---
@@ -574,6 +712,11 @@ export function buildCity(
       elapsed += dt;
       // Rotate Maynila Eye Ferris Wheel gently
       wheelRotor.rotation.x += dt * 0.14;
+      // Gentle tropical Manila Bay breeze swaying coconut palm crowns
+      for (const pc of palmCrowns) {
+        pc.crown.rotation.z = Math.sin(elapsed * 1.35 + pc.phase) * 0.055;
+        pc.crown.rotation.x = Math.cos(elapsed * 1.05 + pc.phase) * 0.04;
+      }
       // Blink skyscraper aviation red beacons
       const pulse = Math.sin(elapsed * 3.8) > 0.25 ? 3.5 : 0.3;
       beaconMat.emissiveIntensity = pulse;

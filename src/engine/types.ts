@@ -119,6 +119,10 @@ export type EngineCommand =
       type: 'FLIP_VEHICLE';
     }
   | {
+      type: 'TOGGLE_SUNGLASSES';
+      wearing?: boolean;
+    }
+  | {
       type: 'IMPORT_SNAPSHOT';
       snapshot: WorldSnapshot;
     }

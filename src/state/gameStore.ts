@@ -37,6 +37,7 @@ export interface GameUIState {
   nearbyVehicleLabel: string | null;
   isVehicleFlipped: boolean;
   cameraPreset: CameraPreset;
+  wearingSunglasses: boolean;
   muted: boolean;
   playerPos: Vec3;
   playerYaw: number;
@@ -79,6 +80,7 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   nearbyVehicleLabel: null,
   isVehicleFlipped: false,
   cameraPreset: 'chase',
+  wearingSunglasses: true,
   muted: false,
   playerPos: { x: -152, y: 1, z: 18 },
   playerYaw: Math.PI * 0.48,

@@ -26,6 +26,7 @@ export class InputManager {
   private onCycleCamera?: () => void;
   private onHorn?: () => void;
   private onFlip?: () => void;
+  private onToggleSunglasses?: () => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -35,6 +36,7 @@ export class InputManager {
       onCycleCamera?: () => void;
       onHorn?: () => void;
       onFlip?: () => void;
+      onToggleSunglasses?: () => void;
     } = {},
   ) {
     this.canvas = canvas;
@@ -43,6 +45,7 @@ export class InputManager {
     this.onCycleCamera = callbacks.onCycleCamera;
     this.onHorn = callbacks.onHorn;
     this.onFlip = callbacks.onFlip;
+    this.onToggleSunglasses = callbacks.onToggleSunglasses;
 
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -91,6 +94,8 @@ export class InputManager {
         this.onHorn?.();
       } else if (e.code === 'KeyR' && this.gameMode === 'play') {
         this.onFlip?.();
+      } else if (e.code === 'KeyG' && this.gameMode === 'play') {
+        this.onToggleSunglasses?.();
       } else if (e.code === 'Digit1') {
         this.onQuickWeather?.(0);
       } else if (e.code === 'Digit2') {

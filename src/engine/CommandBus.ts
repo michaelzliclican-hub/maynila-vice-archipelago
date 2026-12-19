@@ -42,6 +42,8 @@ function formatSummary(cmd: EngineCommand): string {
       return 'Horn';
     case 'FLIP_VEHICLE':
       return 'Recover vehicle';
+    case 'TOGGLE_SUNGLASSES':
+      return 'Toggle sunglasses';
     case 'IMPORT_SNAPSHOT':
       return `Import snapshot (${cmd.snapshot.spawnedVehicles.length} vehicles)`;
     case 'RESET_WORLD':

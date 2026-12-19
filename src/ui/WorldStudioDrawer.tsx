@@ -31,6 +31,7 @@ export function WorldStudioDrawer() {
   const timeOfDay = useGameStore((s) => s.timeOfDay);
   const weather = useGameStore((s) => s.weather);
   const rainIntensity = useGameStore((s) => s.rainIntensity);
+  const wearingSunglasses = useGameStore((s) => s.wearingSunglasses);
   const entities = useGameStore((s) => s.entities);
   const dispatch = useGameStore((s) => s.dispatch);
   const undo = useGameStore((s) => s.undo);
@@ -260,6 +261,22 @@ export function WorldStudioDrawer() {
                 }
                 className="w-full studio-slider"
               />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Protagonist Style
+              </div>
+              <button
+                type="button"
+                onClick={() => dispatch({ type: 'TOGGLE_SUNGLASSES' })}
+                className="w-full px-3 py-2 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-left flex items-center justify-between cursor-pointer"
+              >
+                <span className="font-semibold text-white/90">Wayfarer Sunglasses (G)</span>
+                <span className={`text-[10px] font-black uppercase ${wearingSunglasses ? 'text-amber-300' : 'text-white/45'}`}>
+                  {wearingSunglasses ? 'ON' : 'TUCKED'}
+                </span>
+              </button>
             </div>
 
             <div className="space-y-2 pt-1">

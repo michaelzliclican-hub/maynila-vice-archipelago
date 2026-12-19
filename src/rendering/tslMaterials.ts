@@ -60,7 +60,7 @@ export function createMaterialRegistry(
       const uSunDir = uniform(new THREE.Vector3(-0.85, 0.25, 0.2).normalize());
       const uSunColor = uniform(new THREE.Color('#ff9d5c'));
 
-      // 1. Wet Monsoon Asphalt (TSL procedural puddles + roughness drop on rain)
+      // 1. Sunlit Coastal Asphalt + Wet Monsoon Puddles (TSL)
       const roadMat = register(new MeshStandardNodeMaterial());
       const puddleNoise = sin(positionWorld.x.mul(0.11).add(cos(positionWorld.z.mul(0.09))))
         .mul(0.5)
@@ -70,12 +70,13 @@ export function createMaterialRegistry(
             .mul(0.5)
             .add(0.5),
         );
+      const grain = sin(positionWorld.x.mul(1.7)).mul(cos(positionWorld.z.mul(1.9))).mul(0.04);
       const puddleMask = smoothstep(float(0.32), float(0.68), puddleNoise).mul(uRain);
-      const baseAsphalt = color('#414a5b');
-      const wetAsphalt = color('#1e2838');
-      roadMat.colorNode = mix(baseAsphalt, wetAsphalt, uRain.mul(0.42).add(puddleMask.mul(0.32)));
-      roadMat.roughnessNode = mix(float(0.76), float(0.1), clamp(puddleMask.mul(1.25).add(uRain.mul(0.28)), float(0), float(1)));
-      roadMat.metalnessNode = mix(float(0.06), float(0.48), puddleMask);
+      const baseAsphalt = color('#586272');
+      const wetAsphalt = color('#253142');
+      roadMat.colorNode = mix(baseAsphalt, wetAsphalt, uRain.mul(0.42).add(puddleMask.mul(0.3))).add(vec3(grain, grain, grain));
+      roadMat.roughnessNode = mix(float(0.72), float(0.08), clamp(puddleMask.mul(1.3).add(uRain.mul(0.3)), float(0), float(1)));
+      roadMat.metalnessNode = mix(float(0.06), float(0.58), puddleMask);
 
       // 2. Manila Bay Tropical Ocean (TSL multi-wave displacement + Fresnel sunset sheen + foam)
       const oceanMat = register(new MeshStandardNodeMaterial());
@@ -101,50 +102,50 @@ export function createMaterialRegistry(
       oceanMat.metalnessNode = float(0.68);
       oceanMat.emissiveNode = uSunColor.mul(fresnel.mul(0.18).mul(float(1).sub(uNight.mul(0.5))));
 
-      // 3. CBD Glass Tower Materials (reactive night-lit interior windows)
-      const cbdColors = ['#243f5e', '#1e354f', '#2f4e6c', '#1a424d'];
+      // 3. CBD Glass Tower Materials (high-reflectance curtain walls catching painted sky IBL)
+      const cbdColors = ['#3c6782', '#305470', '#447c88', '#336478'];
       const cbdTowerMaterials = cbdColors.map((hex) => {
         const mat = register(new THREE.MeshStandardMaterial({
           color: hex,
           map: textures.cbdGlass ?? undefined,
-          emissive: new THREE.Color('#ffd38c'),
+          emissive: new THREE.Color('#ffd699'),
           emissiveMap: textures.cbdGlassEmissive ?? undefined,
           emissiveIntensity: 0.2,
-          roughness: 0.24,
-          metalness: 0.72,
+          roughness: 0.16,
+          metalness: 0.82,
         }));
         return mat;
       });
 
       const oldTownWallMaterial = register(
         new THREE.MeshStandardMaterial({
-          color: '#edd4b2',
+          color: '#f3ebdc',
           map: textures.oldTownWall ?? undefined,
-          roughness: 0.86,
-          metalness: 0.05,
+          roughness: 0.82,
+          metalness: 0.03,
         }),
       );
 
       const seawallMaterial = register(
         new THREE.MeshStandardMaterial({
-          color: '#8e8a80',
-          roughness: 0.9,
+          color: '#c4b8a6',
+          roughness: 0.84,
           metalness: 0.04,
         }),
       );
 
       const promenadeMaterial = register(
         new THREE.MeshStandardMaterial({
-          color: '#b8aa98',
-          roughness: 0.78,
-          metalness: 0.06,
+          color: '#e5d7c1',
+          roughness: 0.72,
+          metalness: 0.04,
         }),
       );
 
       const groundMaterial = register(
         new THREE.MeshStandardMaterial({
-          color: '#525e58',
-          roughness: 0.9,
+          color: '#6b7568',
+          roughness: 0.88,
           metalness: 0.02,
         }),
       );

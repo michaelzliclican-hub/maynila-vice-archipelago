@@ -10,10 +10,12 @@ describe('AtmosphereSystem computeAtmosphereState', () => {
     expect(noon.sunIntensity).toBeGreaterThan(midnight.sunIntensity);
   });
 
-  it('positions Manila Bay sunset sun to the West (-X) with warm sunset factor', () => {
+  it('positions Manila Bay sunset sun to the West (-X) with warm sunset factor and PBR env intensity', () => {
     const sunset = computeAtmosphereState(17.6, 'sunset');
     expect(sunset.sunDirection.x).toBeLessThan(-0.7);
     expect(sunset.sunsetFactor).toBeGreaterThan(0.45);
+    expect(sunset.envIntensity).toBeGreaterThan(0.7);
+    expect(sunset.rimIntensity).toBeGreaterThan(0.5);
   });
 
   it('increases fog density and clamps rainIntensity during monsoon storms', () => {
