@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PMREMGenerator as WebGPUPMREMGenerator, WebGPURenderer } from 'three/webgpu';
 import type { WeatherPreset } from '@/engine/types';
 
 export interface AtmosphereState {
@@ -53,8 +54,9 @@ function lerpHex(a: string, b: string, t: number): string {
 }
 
 /**
- * Pure deterministic atmosphere math tuned to the MAYNILA concept palette:
- * Cream #F3EBDC, Coastal Teal #4E9A98, Coral #E98B74, Manila Gold #D8A855, Charcoal #32353D, Olive #545946
+ * Physically grounded deterministic atmosphere state tuned to photographic
+ * Los Santos / Metro Manila lighting (blazing tropical noon, golden-amber
+ * Manila Bay sunset, brooding monsoon storm, deep urban neon night).
  */
 export function computeAtmosphereState(
   rawTimeOfDay: number,
@@ -80,42 +82,47 @@ export function computeAtmosphereState(
   const defaultRain = weather === 'monsoon' ? 0.92 : weather === 'night_neon' ? 0.25 : 0;
   const rainIntensity = clamp01(rainOverride ?? defaultRain);
 
-  // Tropical sunlit coastal day -> luminous tropical twilight/midnight ramp
-  let zenith = lerpHex('#2476a3', '#091226', nightFactor);
-  let midSky = lerpHex('#56aab2', '#142342', nightFactor);
-  let horizon = lerpHex('#ebe0cc', '#223557', nightFactor);
-  let fog = lerpHex('#d2e4e2', '#142138', nightFactor);
-  let sunColor = lerpHex('#fff5e0', '#96beff', nightFactor);
+  // Photographic tropical daylight Rayleigh cobalt -> deep Metro Manila night indigo
+  let zenith = lerpHex('#12487e', '#081124', nightFactor);
+  let midSky = lerpHex('#3d7db5', '#13233f', nightFactor);
+  let horizon = lerpHex('#bdd2e2', '#263650', nightFactor);
+  let fog = lerpHex('#b6cad9', '#141e30', nightFactor);
+  let sunColor = lerpHex('#fff6e5', '#96baf0', nightFactor);
 
-  // Iconic Manila Bay golden-coral sunset harmonized with concept sheet swatches
-  zenith = lerpHex(zenith, '#29496e', sunsetFactor * 0.86);
-  midSky = lerpHex(midSky, '#dd7a68', sunsetFactor * 0.86);
-  horizon = lerpHex(horizon, '#f2a261', sunsetFactor * 0.96);
-  fog = lerpHex(fog, '#d99f7e', sunsetFactor * 0.76);
-  sunColor = lerpHex(sunColor, '#ffba70', sunsetFactor * 0.94);
+  // Authentic Manila Bay golden-amber / deep-indigo photographic sunset (zero pastel!)
+  zenith = lerpHex(zenith, '#142544', sunsetFactor * 0.88);
+  midSky = lerpHex(midSky, '#7d4d58', sunsetFactor * 0.84);
+  horizon = lerpHex(horizon, '#e5924c', sunsetFactor * 0.94);
+  fog = lerpHex(fog, '#b57b5b', sunsetFactor * 0.72);
+  sunColor = lerpHex(sunColor, '#ffad5e', sunsetFactor * 0.95);
 
-  // Monsoon moody coastal slate-teal overcast (dramatic, crisp contrast for wet road puddles)
+  // Brooding Philippine habagat monsoon overcast (dramatic dark slate storm deck)
   if (rainIntensity > 0) {
-    zenith = lerpHex(zenith, '#223344', rainIntensity * 0.82);
-    midSky = lerpHex(midSky, '#394f62', rainIntensity * 0.78);
-    horizon = lerpHex(horizon, '#5d7487', rainIntensity * 0.74);
-    fog = lerpHex(fog, '#465c6e', rainIntensity * 0.8);
-    sunColor = lerpHex(sunColor, '#b5cede', rainIntensity * 0.68);
+    zenith = lerpHex(zenith, '#17222d', rainIntensity * 0.86);
+    midSky = lerpHex(midSky, '#2c3a48', rainIntensity * 0.82);
+    horizon = lerpHex(horizon, '#546778', rainIntensity * 0.78);
+    fog = lerpHex(fog, '#3f505e', rainIntensity * 0.82);
+    sunColor = lerpHex(sunColor, '#a4bcd0', rainIntensity * 0.72);
   }
 
+  // Crisp photographic key-to-fill lighting ratios (lifted night urban bounce avoids crushing dark cars)
   const sunIntensity =
-    lerp(2.35, 0.54, nightFactor) * (1 - rainIntensity * 0.44) + sunsetFactor * 0.52;
+    lerp(2.85, 0.68, nightFactor) * (1 - rainIntensity * 0.44) + sunsetFactor * 0.45;
   const rimIntensity =
-    lerp(0.84, 0.56, nightFactor) * (1 - rainIntensity * 0.16) + sunsetFactor * 0.32;
+    lerp(0.68, 0.64, nightFactor) * (1 - rainIntensity * 0.2) + sunsetFactor * 0.24;
   const hemiIntensity =
-    lerp(1.18, 0.7, nightFactor) * (1 - rainIntensity * 0.14) + sunsetFactor * 0.22;
+    lerp(0.96, 0.72, nightFactor) * (1 - rainIntensity * 0.14) + sunsetFactor * 0.14;
   const envIntensity =
-    lerp(1.06, 0.58, nightFactor) * (1 - rainIntensity * 0.12) + sunsetFactor * 0.2;
+    lerp(1.12, 0.86, nightFactor) * (1 - rainIntensity * 0.1) + sunsetFactor * 0.18;
+  // Crisp low atmospheric haze in clear weather so skyline & Bataan stay sharp, thickens in monsoon
   const fogDensity =
-    0.00072 + rainIntensity * 0.00182 + nightFactor * 0.00042 + sunsetFactor * 0.00018;
+    0.00048 + rainIntensity * 0.00168 + nightFactor * 0.00044 + sunsetFactor * 0.00014;
 
-  const rimDay = lerpHex('#52bab6', '#5ebdc2', sunsetFactor * 0.5);
-  const rimColor = lerpHex(rimDay, '#5ba0ed', nightFactor * 0.62);
+  const rimDay = lerpHex('#5685a8', '#527ba8', sunsetFactor * 0.65);
+  const rimColor = lerpHex(rimDay, '#6e9de3', nightFactor * 0.75);
+
+  const hemiGroundDay = lerpHex('#4c4740', '#5a4437', sunsetFactor * 0.62);
+  const hemiGroundColor = lerpHex(hemiGroundDay, '#2d3444', nightFactor);
 
   return {
     timeOfDay,
@@ -132,8 +139,8 @@ export function computeAtmosphereState(
     sunIntensity,
     rimColor,
     rimIntensity,
-    hemiSkyColor: lerpHex(midSky, '#638db8', nightFactor * 0.48),
-    hemiGroundColor: lerpHex(lerpHex('#877968', '#8d6c56', sunsetFactor * 0.58), '#263650', nightFactor),
+    hemiSkyColor: lerpHex(midSky, '#4e73a6', nightFactor * 0.52),
+    hemiGroundColor,
     hemiIntensity,
     envIntensity,
     rainIntensity,
@@ -141,7 +148,7 @@ export function computeAtmosphereState(
 }
 
 /**
- * Generates a soft radial sun halo + subtle painterly god-ray burst texture
+ * Generates a physically tapered Mie solar aureole & subtle diffraction flare texture
  */
 function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
   const size = 256;
@@ -155,16 +162,17 @@ function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
 
     const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
     if (withRays) {
-      grad.addColorStop(0.0, 'rgba(255, 245, 220, 0.72)');
-      grad.addColorStop(0.18, 'rgba(255, 206, 145, 0.42)');
-      grad.addColorStop(0.45, 'rgba(233, 139, 116, 0.16)');
-      grad.addColorStop(0.75, 'rgba(216, 168, 85, 0.04)');
-      grad.addColorStop(1.0, 'rgba(255, 190, 130, 0)');
+      grad.addColorStop(0.0, 'rgba(255, 244, 218, 0.56)');
+      grad.addColorStop(0.16, 'rgba(255, 198, 130, 0.28)');
+      grad.addColorStop(0.42, 'rgba(225, 134, 78, 0.10)');
+      grad.addColorStop(0.75, 'rgba(180, 110, 62, 0.025)');
+      grad.addColorStop(1.0, 'rgba(180, 110, 62, 0)');
     } else {
-      grad.addColorStop(0.0, 'rgba(255, 250, 232, 0.96)');
-      grad.addColorStop(0.22, 'rgba(255, 224, 168, 0.7)');
-      grad.addColorStop(0.55, 'rgba(255, 168, 112, 0.22)');
-      grad.addColorStop(1.0, 'rgba(255, 150, 100, 0)');
+      grad.addColorStop(0.0, 'rgba(255, 252, 240, 0.96)');
+      grad.addColorStop(0.18, 'rgba(255, 224, 168, 0.62)');
+      grad.addColorStop(0.48, 'rgba(245, 158, 92, 0.18)');
+      grad.addColorStop(0.82, 'rgba(215, 122, 68, 0.03)');
+      grad.addColorStop(1.0, 'rgba(215, 122, 68, 0)');
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -172,17 +180,17 @@ function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
     if (withRays) {
       ctx.save();
       ctx.translate(c, c);
-      const rayCount = 12;
+      const rayCount = 10;
       for (let i = 0; i < rayCount; i++) {
-        const angle = (i / rayCount) * Math.PI * 2 + (i % 2) * 0.12;
-        const rayLen = c * (i % 2 === 0 ? 0.96 : 0.74);
-        const rayWidth = i % 2 === 0 ? 0.11 : 0.07;
+        const angle = (i / rayCount) * Math.PI * 2 + (i % 2) * 0.14;
+        const rayLen = c * (i % 2 === 0 ? 0.92 : 0.68);
+        const rayWidth = i % 2 === 0 ? 0.08 : 0.05;
         ctx.save();
         ctx.rotate(angle);
         const rg = ctx.createLinearGradient(0, 0, rayLen, 0);
-        rg.addColorStop(0.0, 'rgba(255, 235, 195, 0.24)');
-        rg.addColorStop(0.45, 'rgba(255, 195, 138, 0.09)');
-        rg.addColorStop(1.0, 'rgba(255, 170, 120, 0)');
+        rg.addColorStop(0.0, 'rgba(255, 232, 188, 0.18)');
+        rg.addColorStop(0.45, 'rgba(242, 174, 108, 0.06)');
+        rg.addColorStop(1.0, 'rgba(242, 150, 90, 0)');
         ctx.fillStyle = rg;
         ctx.beginPath();
         ctx.moveTo(0, 0);
@@ -218,10 +226,9 @@ function createVolcanicRidgeGeometry(
     const z = (t - 0.5) * zSpan;
     const h = Math.max(0, profileFn(t));
     // Subtle depth curve along -X so the bay horizon wraps naturally
-    const arcX = Math.pow((t - 0.5) * 2, 2) * 75;
-    // Front ridge crest & base + slight thickness for silhouette solidity
+    const arcX = Math.pow((t - 0.5) * 2, 2) * 78;
     positions.push(arcX, h, z);
-    positions.push(arcX + thickness, -8, z);
+    positions.push(arcX + thickness, -10, z);
   }
 
   for (let i = 0; i < segments; i++) {
@@ -239,12 +246,21 @@ function createVolcanicRidgeGeometry(
   return geo;
 }
 
+type AnyRenderer = WebGPURenderer | THREE.WebGLRenderer;
+
+type PmremGeneratorLike = {
+  fromEquirectangular?: (texture: THREE.Texture) => THREE.RenderTarget;
+  dispose: () => void;
+};
+
 export class AtmosphereSystem {
   public readonly sunLight: THREE.DirectionalLight;
   public readonly rimLight: THREE.DirectionalLight;
   public readonly hemiLight: THREE.HemisphereLight;
   public readonly fog: THREE.FogExp2;
   private readonly scene: THREE.Scene;
+  private readonly pmremGenerator: PmremGeneratorLike | null = null;
+  private pmremRT: THREE.RenderTarget | null = null;
   private readonly skyMesh: THREE.Mesh;
   private readonly skyCanvas: HTMLCanvasElement;
   private readonly skyCtx: CanvasRenderingContext2D;
@@ -257,7 +273,7 @@ export class AtmosphereSystem {
   private readonly mountainsGroup: THREE.Group;
   private readonly mountainLayers: Array<{ mat: THREE.MeshBasicMaterial; mistBlend: number }> = [];
   private readonly rainPoints: THREE.LineSegments;
-  private readonly rainCount = 1400;
+  private readonly rainCount = 1500;
   private readonly rainPositions: Float32Array;
   private readonly rainSpeeds: Float32Array;
   private readonly rainLengths: Float32Array;
@@ -267,23 +283,40 @@ export class AtmosphereSystem {
   private lastSkyKey = '';
   public thunderPulse = false;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, renderer?: AnyRenderer) {
     this.scene = scene;
 
-    // Rich 1024x512 painted equirectangular tropical sky + live PBR IBL environment
+    // Initialize live PMREM generator matching the active renderer backend so PBR cars/glass/water
+    // always receive accurate prefiltered roughness IBL across all weather/time switches!
+    if (renderer) {
+      try {
+        if (renderer instanceof WebGPURenderer) {
+          this.pmremGenerator = new WebGPUPMREMGenerator(renderer) as unknown as PmremGeneratorLike;
+        } else {
+          const glPmrem = new THREE.PMREMGenerator(renderer);
+          glPmrem.compileEquirectangularShader();
+          this.pmremGenerator = glPmrem;
+        }
+      } catch {
+        this.pmremGenerator = null;
+      }
+    }
+
+    // 2048x1024 high-res Rayleigh/Mie + golden-backlit volumetric cloud equirectangular sky
     this.skyCanvas = document.createElement('canvas');
-    this.skyCanvas.width = 1024;
-    this.skyCanvas.height = 512;
+    this.skyCanvas.width = 2048;
+    this.skyCanvas.height = 1024;
     const ctx = this.skyCanvas.getContext('2d');
     if (!ctx) throw new Error('Could not initialize sky canvas context');
     this.skyCtx = ctx;
     this.skyTexture = new THREE.CanvasTexture(this.skyCanvas);
     this.skyTexture.colorSpace = THREE.SRGBColorSpace;
     this.skyTexture.mapping = THREE.EquirectangularReflectionMapping;
+    this.skyTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.skyTexture.magFilter = THREE.LinearFilter;
 
-    // Assign live sky canvas as PBR scene environment so glass/chrome/wet roads reflect sky
     scene.environment = this.skyTexture;
-    scene.environmentIntensity = 1.15;
+    scene.environmentIntensity = 1.1;
 
     const skyGeo = new THREE.SphereGeometry(960, 48, 28);
     const skyMat = new THREE.MeshBasicMaterial({
@@ -295,10 +328,10 @@ export class AtmosphereSystem {
     this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
     scene.add(this.skyMesh);
 
-    // Manila Bay sun disc + silky radial halo & subtle radial god-ray glow
-    const sunGeo = new THREE.SphereGeometry(20, 20, 14);
+    // Manila Bay photographic solar disc + Mie aureole + subtle crepuscular glare
+    const sunGeo = new THREE.SphereGeometry(18, 20, 14);
     const sunMat = new THREE.MeshBasicMaterial({
-      color: '#fff1cc',
+      color: '#fff4d6',
       fog: false,
       depthWrite: false,
     });
@@ -308,36 +341,36 @@ export class AtmosphereSystem {
     this.sunHaloTex = createSunGlowTexture(false);
     const haloMat = new THREE.SpriteMaterial({
       map: this.sunHaloTex,
-      color: '#ffc67d',
+      color: '#ffbc72',
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
     this.sunHalo = new THREE.Sprite(haloMat);
-    this.sunHalo.scale.set(165, 165, 1);
+    this.sunHalo.scale.set(150, 150, 1);
     scene.add(this.sunHalo);
 
     this.sunRaysTex = createSunGlowTexture(true);
     const raysMat = new THREE.SpriteMaterial({
       map: this.sunRaysTex,
-      color: '#f29f74',
+      color: '#eb965c',
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
     this.sunGodRays = new THREE.Sprite(raysMat);
-    this.sunGodRays.scale.set(360, 360, 1);
+    this.sunGodRays.scale.set(320, 320, 1);
     scene.add(this.sunGodRays);
 
-    // Layered distant Bataan (Mt. Mariveles), coastal foothills & Corregidor Island silhouettes
+    // Layered distant Bataan (Mt. Mariveles / Mt. Natib), coastal foothills & Corregidor silhouettes
     this.mountainsGroup = new THREE.Group();
 
     const farMat = new THREE.MeshBasicMaterial({
-      color: '#7c8194',
+      color: '#5c6678',
       transparent: true,
       opacity: 0.62,
       side: THREE.DoubleSide,
@@ -345,135 +378,189 @@ export class AtmosphereSystem {
       fog: true,
     });
     const farGeo = createVolcanicRidgeGeometry(
-      1150,
-      72,
+      1180,
+      80,
       (t) => {
         const env = Math.sin(t * Math.PI);
-        const mariveles = Math.exp(-Math.pow((t - 0.42) / 0.12, 2)) * 96;
-        const natib = Math.exp(-Math.pow((t - 0.22) / 0.11, 2)) * 74;
-        const southSpur = Math.exp(-Math.pow((t - 0.63) / 0.14, 2)) * 58;
-        const undulation = Math.sin(t * 24) * 5 + Math.cos(t * 43) * 3;
-        return Math.max(0, (mariveles + natib + southSpur + 14 + undulation) * Math.pow(env, 0.55));
+        const mariveles = Math.exp(-Math.pow((t - 0.42) / 0.11, 2)) * 98;
+        const natib = Math.exp(-Math.pow((t - 0.21) / 0.1, 2)) * 76;
+        const southSpur = Math.exp(-Math.pow((t - 0.64) / 0.14, 2)) * 56;
+        const undulation = Math.sin(t * 27) * 5.2 + Math.cos(t * 49) * 3.1 + Math.sin(t * 89) * 1.4;
+        return Math.max(0, (mariveles + natib + southSpur + 12 + undulation) * Math.pow(env, 0.55));
       },
       18,
     );
     const farMesh = new THREE.Mesh(farGeo, farMat);
-    farMesh.position.set(-735, -2, -30);
+    farMesh.position.set(-745, -2, -30);
     this.mountainsGroup.add(farMesh);
-    this.mountainLayers.push({ mat: farMat, mistBlend: 0.72 });
+    this.mountainLayers.push({ mat: farMat, mistBlend: 0.74 });
 
     const midMat = new THREE.MeshBasicMaterial({
-      color: '#5a687c',
+      color: '#414f61',
+      transparent: true,
+      opacity: 0.8,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: true,
+    });
+    const midGeo = createVolcanicRidgeGeometry(
+      960,
+      72,
+      (t) => {
+        const env = Math.sin(t * Math.PI);
+        const p1 = Math.exp(-Math.pow((t - 0.34) / 0.12, 2)) * 56;
+        const p2 = Math.exp(-Math.pow((t - 0.54) / 0.11, 2)) * 46;
+        const p3 = Math.exp(-Math.pow((t - 0.16) / 0.09, 2)) * 34;
+        const detail = Math.sin(t * 33 + 1.2) * 3.6 + Math.cos(t * 59) * 2.1;
+        return Math.max(0, (p1 + p2 + p3 + 7 + detail) * Math.pow(env, 0.65));
+      },
+      14,
+    );
+    const midMesh = new THREE.Mesh(midGeo, midMat);
+    midMesh.position.set(-668, -2, -55);
+    this.mountainsGroup.add(midMesh);
+    this.mountainLayers.push({ mat: midMat, mistBlend: 0.52 });
+
+    // Corregidor Island volcanic silhouette to the southwest of Manila Bay
+    const corregidorMat = new THREE.MeshBasicMaterial({
+      color: '#374657',
       transparent: true,
       opacity: 0.78,
       side: THREE.DoubleSide,
       depthWrite: false,
       fog: true,
     });
-    const midGeo = createVolcanicRidgeGeometry(
-      940,
-      64,
-      (t) => {
-        const env = Math.sin(t * Math.PI);
-        const p1 = Math.exp(-Math.pow((t - 0.34) / 0.13, 2)) * 56;
-        const p2 = Math.exp(-Math.pow((t - 0.54) / 0.11, 2)) * 48;
-        const p3 = Math.exp(-Math.pow((t - 0.16) / 0.09, 2)) * 34;
-        const detail = Math.sin(t * 31 + 1.2) * 3.5 + Math.cos(t * 53) * 2;
-        return Math.max(0, (p1 + p2 + p3 + 8 + detail) * Math.pow(env, 0.65));
-      },
-      14,
-    );
-    const midMesh = new THREE.Mesh(midGeo, midMat);
-    midMesh.position.set(-660, -2, -55);
-    this.mountainsGroup.add(midMesh);
-    this.mountainLayers.push({ mat: midMat, mistBlend: 0.48 });
-
-    // Corregidor Island low volcanic silhouette to the southwest of Manila Bay
-    const corregidorMat = new THREE.MeshBasicMaterial({
-      color: '#4c5f72',
-      transparent: true,
-      opacity: 0.74,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: true,
-    });
     const corregidorGeo = createVolcanicRidgeGeometry(
-      260,
-      36,
+      270,
+      40,
       (t) => {
         const env = Math.sin(t * Math.PI);
-        const topside = Math.exp(-Math.pow((t - 0.36) / 0.18, 2)) * 31;
+        const topside = Math.exp(-Math.pow((t - 0.36) / 0.18, 2)) * 32;
         const tail = Math.exp(-Math.pow((t - 0.68) / 0.22, 2)) * 13;
-        return Math.max(0, (topside + tail + Math.sin(t * 19) * 1.6) * env);
+        return Math.max(0, (topside + tail + Math.sin(t * 21) * 1.8) * env);
       },
       10,
     );
     const corregidorMesh = new THREE.Mesh(corregidorGeo, corregidorMat);
-    corregidorMesh.position.set(-600, -2, 275);
+    corregidorMesh.position.set(-605, -2, 275);
     this.mountainsGroup.add(corregidorMesh);
-    this.mountainLayers.push({ mat: corregidorMat, mistBlend: 0.58 });
+    this.mountainLayers.push({ mat: corregidorMat, mistBlend: 0.6 });
 
     scene.add(this.mountainsGroup);
 
-    // Primary Sun / Moon Key Light
-    this.sunLight = new THREE.DirectionalLight('#ffd19c', 2.65);
+    // Primary Sun / Moon Key Light — Ultra-crisp 4096x4096 soft shadow map
+    this.sunLight = new THREE.DirectionalLight('#ffb468', 2.85);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.mapSize.set(4096, 4096);
+    this.sunLight.shadow.camera.near = 12;
     this.sunLight.shadow.camera.far = 420;
-    const d = 140;
+    const d = 128;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.00022;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2.0;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    // Opposing Cool Coastal Teal Rim/Fill Light (prevents crushed black shadow sides)
-    this.rimLight = new THREE.DirectionalLight('#5ec2be', 0.95);
+    // Opposing Cool Atmospheric Sky-Bounce Fill Light (subtle natural skylight shadow bounce)
+    this.rimLight = new THREE.DirectionalLight('#527ba8', 0.72);
     scene.add(this.rimLight);
     scene.add(this.rimLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight('#f5c9a8', '#7a6f63', 1.4);
+    this.hemiLight = new THREE.HemisphereLight('#8e5147', '#4c4740', 0.96);
     scene.add(this.hemiLight);
 
-    this.fog = new THREE.FogExp2('#eab995', 0.00105);
+    this.fog = new THREE.FogExp2('#b57b5b', 0.00062);
     scene.fog = this.fog;
 
-    // Richer Monsoon Rain Streaks (varied length & wind-slanted sheets)
+    // Fine, soft translucent silver-blue monsoon rain mist streaks (tapered via vertex colors)
     this.rainPositions = new Float32Array(this.rainCount * 6);
+    const rainNormals = new Float32Array(this.rainCount * 6);
+    const rainColors = new Float32Array(this.rainCount * 6);
     this.rainSpeeds = new Float32Array(this.rainCount);
     this.rainLengths = new Float32Array(this.rainCount);
+
+    const sampleRainOffset = (): [number, number] => {
+      // Keep a 5.5m near-camera clearance radius so giant stark sticks never cross the lens
+      let rx = (Math.random() - 0.5) * 96;
+      let rz = (Math.random() - 0.5) * 96;
+      const d2 = rx * rx + rz * rz;
+      if (d2 < 30.25) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 6.0 + Math.random() * 14;
+        rx = Math.cos(ang) * rad;
+        rz = Math.sin(ang) * rad;
+      }
+      return [rx, rz];
+    };
+
     for (let i = 0; i < this.rainCount; i++) {
-      const rx = (Math.random() - 0.5) * 104;
-      const ry = Math.random() * 54;
-      const rz = (Math.random() - 0.5) * 104;
-      const len = 1.8 + Math.random() * 1.9;
+      const [rx, rz] = sampleRainOffset();
+      const ry = Math.random() * 52;
+      const len = 1.05 + Math.random() * 1.15;
       this.rainLengths[i] = len;
-      this.rainSpeeds[i] = 34 + Math.random() * 18;
+      this.rainSpeeds[i] = 38 + Math.random() * 20;
       const idx = i * 6;
       this.rainPositions[idx] = rx;
       this.rainPositions[idx + 1] = ry;
       this.rainPositions[idx + 2] = rz;
-      this.rainPositions[idx + 3] = rx - len * 0.16;
+      this.rainPositions[idx + 3] = rx - len * 0.14;
       this.rainPositions[idx + 4] = ry - len;
-      this.rainPositions[idx + 5] = rz + len * 0.07;
+      this.rainPositions[idx + 5] = rz + len * 0.06;
+
+      // Provide valid vertex normals so WebGPU MRT normalView never emits missing-normal warnings
+      rainNormals[idx] = 0;
+      rainNormals[idx + 1] = 1;
+      rainNormals[idx + 2] = 0;
+      rainNormals[idx + 3] = 0;
+      rainNormals[idx + 4] = 1;
+      rainNormals[idx + 5] = 0;
+
+      // Soft tapered silver-blue streak: dim mist tail at top -> soft sheen at falling drop tip
+      const depthFade = 0.45 + Math.random() * 0.55;
+      rainColors[idx] = 0.08 * depthFade;
+      rainColors[idx + 1] = 0.12 * depthFade;
+      rainColors[idx + 2] = 0.17 * depthFade;
+      rainColors[idx + 3] = 0.48 * depthFade;
+      rainColors[idx + 4] = 0.62 * depthFade;
+      rainColors[idx + 5] = 0.76 * depthFade;
     }
 
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    rainGeo.setAttribute('normal', new THREE.BufferAttribute(rainNormals, 3));
+    rainGeo.setAttribute('color', new THREE.BufferAttribute(rainColors, 3));
     const rainMat = new THREE.LineBasicMaterial({
-      color: '#dceefa',
+      color: '#b5cfe6',
+      vertexColors: true,
       transparent: true,
-      opacity: 0.46,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.rainPoints = new THREE.LineSegments(rainGeo, rainMat);
     this.rainPoints.frustumCulled = false;
     this.rainPoints.visible = false;
     scene.add(this.rainPoints);
+  }
+
+  private refreshEnvironmentIBL(): void {
+    if (!this.pmremGenerator?.fromEquirectangular) {
+      this.scene.environment = this.skyTexture;
+      return;
+    }
+    try {
+      const nextRT = this.pmremGenerator.fromEquirectangular(this.skyTexture);
+      const prevRT = this.pmremRT;
+      this.pmremRT = nextRT;
+      this.scene.environment = nextRT.texture;
+      if (prevRT) prevRT.dispose();
+    } catch {
+      this.scene.environment = this.skyTexture;
+    }
   }
 
   private paintEquirectangularSky(state: AtmosphereState): void {
@@ -494,7 +581,6 @@ export class AtmosphereSystem {
     const W = this.skyCanvas.width;
     const H = this.skyCanvas.height;
 
-    // Seamless horizontal wrap helper so clouds & sun bloom never show a seam at x = 0 / W
     const drawWrapped = (cx: number, pad: number, drawAt: (x: number) => void) => {
       drawAt(cx);
       if (cx - pad < 0) drawAt(cx + W);
@@ -508,227 +594,280 @@ export class AtmosphereSystem {
     const sunX = sunU * W;
     const sunY = (sunTheta / Math.PI) * H;
 
-    // 1. Multi-stop painterly atmospheric vertical sky gradient + reflected coastal lower hemisphere
+    // 1. Physically grounded Rayleigh vertical optical-depth sky ramp + dark ocean/ground lower hemisphere
     const grad = ctx.createLinearGradient(0, 0, 0, H);
-    const upperSky = lerpHex(state.zenithColor, state.midSkyColor, 0.42);
-    const lowerBand = lerpHex(state.midSkyColor, state.horizonColor, 0.58);
-    const seaBounce = lerpHex(state.horizonColor, state.hemiGroundColor, 0.42);
+    const upperRayleigh = lerpHex(state.zenithColor, state.midSkyColor, 0.36);
+    const lowerScatter = lerpHex(state.midSkyColor, state.horizonColor, 0.56);
+    const marineHorizonBounce = lerpHex(state.horizonColor, state.hemiGroundColor, 0.55);
+    const deepNadir = lerpHex(state.hemiGroundColor, '#0d131a', 0.55);
+
     grad.addColorStop(0.0, state.zenithColor);
-    grad.addColorStop(0.18, upperSky);
-    grad.addColorStop(0.34, state.midSkyColor);
-    grad.addColorStop(0.45, lowerBand);
-    grad.addColorStop(0.5, state.horizonColor);
-    grad.addColorStop(0.54, seaBounce);
-    grad.addColorStop(1.0, state.hemiGroundColor);
+    grad.addColorStop(0.16, upperRayleigh);
+    grad.addColorStop(0.32, state.midSkyColor);
+    grad.addColorStop(0.44, lowerScatter);
+    grad.addColorStop(0.495, state.horizonColor);
+    grad.addColorStop(0.525, marineHorizonBounce);
+    grad.addColorStop(0.68, state.hemiGroundColor);
+    grad.addColorStop(1.0, deepNadir);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // 2. Azimuthal Sun-Side Atmospheric Glow & Soft Crepuscular God-Ray Fan over Manila Bay
-    const sunGlowStrength = (1 - state.nightFactor * 0.92) * (1 - state.rainIntensity * 0.68);
-    if (sunGlowStrength > 0.04 && sunDir.y > -0.22) {
-      const glowRadius = 210 + state.sunsetFactor * 115;
-      const coreHex = state.sunsetFactor > 0.2 ? '#ffd28c' : '#fff7e0';
-      const midHex = state.sunsetFactor > 0.2 ? '#e98b74' : '#f3ebdc';
+    // 2. Physically Tapered Mie Forward-Scattering Solar Aureole & Horizon Extinction Band
+    const sunGlowStrength = (1 - state.nightFactor * 0.94) * (1 - state.rainIntensity * 0.72);
+    if (sunGlowStrength > 0.03 && sunDir.y > -0.22) {
+      const glowRadius = W * (0.22 + state.sunsetFactor * 0.14);
+      const coreHex = state.sunsetFactor > 0.2 ? '#ffcf80' : '#fff8e8';
+      const midHex = state.sunsetFactor > 0.2 ? '#df7a3c' : '#d6e4f0';
+      const outerHex = state.sunsetFactor > 0.2 ? '#9c4e3e' : state.midSkyColor;
 
       drawWrapped(sunX, glowRadius, (gx) => {
-        const sg = ctx.createRadialGradient(gx, sunY, 6, gx, sunY, glowRadius);
-        sg.addColorStop(0.0, rgbaFromHex(coreHex, 0.68 * sunGlowStrength));
-        sg.addColorStop(0.28, rgbaFromHex(midHex, 0.36 * sunGlowStrength));
-        sg.addColorStop(0.65, rgbaFromHex(state.horizonColor, 0.14 * sunGlowStrength));
-        sg.addColorStop(1.0, 'rgba(255, 200, 150, 0)');
-        ctx.fillStyle = sg;
-        ctx.fillRect(gx - glowRadius, Math.max(0, sunY - glowRadius), glowRadius * 2, glowRadius * 2);
-
-        // Soft painted crepuscular god-rays fanning upward into the tropical sky
-        if (state.sunsetFactor > 0.12) {
-          const rayAlpha = (0.14 + state.sunsetFactor * 0.18) * sunGlowStrength;
+        // Broad horizontal sunset scatter belt along Manila Bay horizon
+        if (state.sunsetFactor > 0.15) {
+          const beltW = glowRadius * 1.45;
+          const beltH = H * 0.18;
           ctx.save();
-          ctx.translate(gx, sunY);
-          const angles = [-2.55, -2.18, -1.86, -1.52, -1.16, -0.82, -0.45];
-          for (let i = 0; i < angles.length; i++) {
-            const ang = angles[i];
-            const rLen = 170 + (i % 3) * 55;
-            const spread = 0.075 + (i % 2) * 0.035;
-            ctx.save();
-            ctx.rotate(ang);
-            const rg = ctx.createLinearGradient(0, 0, rLen, 0);
-            rg.addColorStop(0.0, rgbaFromHex('#ffdfa3', rayAlpha));
-            rg.addColorStop(0.55, rgbaFromHex('#f09d78', rayAlpha * 0.42));
-            rg.addColorStop(1.0, 'rgba(240, 157, 120, 0)');
-            ctx.fillStyle = rg;
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(rLen, -rLen * spread);
-            ctx.lineTo(rLen, rLen * spread);
-            ctx.closePath();
-            ctx.fill();
-            ctx.restore();
-          }
+          ctx.translate(gx, H * 0.49);
+          ctx.scale(1, beltH / beltW);
+          const bg = ctx.createRadialGradient(0, 0, W * 0.012, 0, 0, beltW);
+          bg.addColorStop(0.0, rgbaFromHex('#ffaa55', 0.56 * state.sunsetFactor * sunGlowStrength));
+          bg.addColorStop(0.45, rgbaFromHex('#c9643c', 0.24 * state.sunsetFactor * sunGlowStrength));
+          bg.addColorStop(1.0, 'rgba(180, 90, 50, 0)');
+          ctx.fillStyle = bg;
+          ctx.fillRect(-beltW, -beltW, beltW * 2, beltW * 2);
           ctx.restore();
         }
+
+        const sg = ctx.createRadialGradient(gx, sunY, W * 0.004, gx, sunY, glowRadius);
+        sg.addColorStop(0.0, rgbaFromHex(coreHex, 0.76 * sunGlowStrength));
+        sg.addColorStop(0.18, rgbaFromHex(midHex, 0.42 * sunGlowStrength));
+        sg.addColorStop(0.52, rgbaFromHex(outerHex, 0.15 * sunGlowStrength));
+        sg.addColorStop(1.0, 'rgba(200, 130, 80, 0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(
+          gx - glowRadius,
+          Math.max(0, sunY - glowRadius),
+          glowRadius * 2,
+          glowRadius * 2,
+        );
       });
     }
 
-    // 3. Night Stars & Subtle Manila City Horizon Glow
-    if (state.nightFactor > 0.38) {
+    // 3. Photographic Night Sky (magnitude-distributed stars + warm amber Metro Manila urban light dome)
+    if (state.nightFactor > 0.35) {
       let s = 9001;
       const rand = () => {
         s = (s * 16807) % 2147483647;
         return (s - 1) / 2147483646;
       };
-      const starVis = clamp01((state.nightFactor - 0.38) / 0.5) * (1 - state.rainIntensity * 0.78);
+      const starVis = clamp01((state.nightFactor - 0.35) / 0.5) * (1 - state.rainIntensity * 0.82);
       if (starVis > 0.02) {
-        for (let i = 0; i < 280; i++) {
+        for (let i = 0; i < 420; i++) {
           const x = rand() * W;
           const y = rand() * H * 0.43;
-          const mag = rand();
-          const sz = 0.7 + mag * 1.9;
-          const tint = mag > 0.82 ? '#ffe5b8' : mag > 0.5 ? '#f5faff' : '#bdd8ff';
-          ctx.fillStyle = rgbaFromHex(tint, starVis * (0.35 + mag * 0.65));
+          const mag = Math.pow(rand(), 2.2);
+          const sz = 1.0 + mag * 2.4;
+          const tint = mag > 0.72 ? '#ffe5bd' : mag > 0.35 ? '#eef5ff' : '#a8c6f0';
+          ctx.fillStyle = rgbaFromHex(tint, starVis * (0.3 + mag * 0.7));
           ctx.fillRect(x, y, sz, sz);
         }
       }
 
-      // Warm distant Manila coastal skyline glow along eastern/horizon band at night
-      const cityGlow = ctx.createLinearGradient(0, H * 0.43, 0, H * 0.52);
-      cityGlow.addColorStop(0, 'rgba(216, 168, 85, 0)');
-      cityGlow.addColorStop(0.65, rgbaFromHex('#d89c62', 0.16 * state.nightFactor));
-      cityGlow.addColorStop(1, 'rgba(216, 168, 85, 0)');
+      // Warm sodium-vapor & LED urban skyglow concentrated along the Metro Manila skyline
+      const cityGlow = ctx.createLinearGradient(0, H * 0.38, 0, H * 0.51);
+      cityGlow.addColorStop(0, 'rgba(204, 138, 72, 0)');
+      cityGlow.addColorStop(0.68, rgbaFromHex('#c78346', 0.25 * state.nightFactor));
+      cityGlow.addColorStop(1, 'rgba(204, 138, 72, 0)');
       ctx.fillStyle = cityGlow;
-      ctx.fillRect(0, H * 0.43, W, H * 0.09);
+      ctx.fillRect(0, H * 0.38, W, H * 0.13);
     }
 
-    // 4. Layer 1: High Wispy Tropical Cirrus Streaks (painterly brush sweeps)
+    // Soft radial volumetric cloud puff helper (zero hard cartoon ellipses)
+    const drawSoftPuff = (
+      x: number,
+      y: number,
+      rx: number,
+      ry: number,
+      hex: string,
+      alpha: number,
+    ) => {
+      if (alpha <= 0.005 || rx <= 1 || ry <= 1) return;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(1, ry / rx);
+      const rg = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+      rg.addColorStop(0.0, rgbaFromHex(hex, alpha));
+      rg.addColorStop(0.52, rgbaFromHex(hex, alpha * 0.72));
+      rg.addColorStop(0.82, rgbaFromHex(hex, alpha * 0.24));
+      rg.addColorStop(1.0, rgbaFromHex(hex, 0));
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
     let cs = 2026;
     const crand = () => {
       cs = (cs * 16807) % 2147483647;
       return (cs - 1) / 2147483646;
     };
 
+    // 4. Layer 1: High-Altitude Wispy Tropical Cirrus Filaments (including visible horizon band)
     const cirrusBase = lerpHex(
-      lerpHex('#faf5ea', '#f7b48a', state.sunsetFactor * 0.92),
-      '#465b70',
-      clamp01(state.nightFactor * 0.72 + state.rainIntensity * 0.55),
+      lerpHex('#eef3f8', '#ffba73', state.sunsetFactor * 0.94),
+      '#39495c',
+      clamp01(state.nightFactor * 0.74 + state.rainIntensity * 0.6),
     );
-    const cirrusOpacity = (0.16 + state.sunsetFactor * 0.14) * (1 - state.nightFactor * 0.55) * (1 - state.rainIntensity * 0.4);
+    const cirrusOpacity =
+      (0.24 + state.sunsetFactor * 0.2) *
+      (1 - state.nightFactor * 0.58) *
+      (1 - state.rainIntensity * 0.45);
     if (cirrusOpacity > 0.02) {
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < 42; i++) {
         const cx = crand() * W;
-        const cy = H * (0.14 + crand() * 0.14);
-        const rx = 55 + crand() * 115;
-        const ry = 3.5 + crand() * 6.5;
-        const tilt = (crand() - 0.5) * 0.14;
-        drawWrapped(cx, rx * 1.2, (wx) => {
-          ctx.save();
-          ctx.translate(wx, cy);
-          ctx.rotate(tilt);
-          ctx.globalAlpha = cirrusOpacity * (0.55 + crand() * 0.45);
-          ctx.fillStyle = cirrusBase;
-          ctx.beginPath();
-          ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-          ctx.ellipse(rx * 0.35, -ry * 0.3, rx * 0.58, ry * 0.65, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+        const cy = H * (0.2 + crand() * 0.23);
+        const rx = W * (0.045 + crand() * 0.105);
+        const ry = H * (0.006 + crand() * 0.012);
+        const localA = cirrusOpacity * (0.5 + crand() * 0.5);
+        drawWrapped(cx, rx * 1.25, (wx) => {
+          drawSoftPuff(wx, cy, rx, ry, cirrusBase, localA);
+          drawSoftPuff(
+            wx + rx * 0.3,
+            cy - ry * 0.35,
+            rx * 0.64,
+            ry * 0.72,
+            cirrusBase,
+            localA * 0.78,
+          );
         });
       }
     }
 
-    // 5. Layer 2: Mid-Altitude Sculpted Painterly Tropical Cumulus Banks
+    // 5. Layer 2: Sculpted Golden-Backlit Volumetric Trade-Wind Cumulus Banks
+    // Positioned cleanly across elevation 6°..30° (H*0.33..H*0.468) so Frame-1 Roxas Blvd view
+    // showcases dramatic backlit volumetric Manila Bay sunset clouds above the palms & gantry!
     const cloudShadow = lerpHex(
-      lerpHex('#5e859c', '#4c4666', state.sunsetFactor * 0.9),
-      '#1e2c3c',
-      clamp01(state.nightFactor * 0.74 + state.rainIntensity * 0.65),
+      lerpHex('#49627a', '#2c2b44', state.sunsetFactor * 0.94),
+      '#182436',
+      clamp01(state.nightFactor * 0.76 + state.rainIntensity * 0.68),
     );
-    const cloudUnderlit = lerpHex(
-      lerpHex('#e4d2bc', '#f0825d', state.sunsetFactor * 0.96),
-      '#344659',
-      clamp01(state.nightFactor * 0.75 + state.rainIntensity * 0.65),
+    const cloudMid = lerpHex(
+      lerpHex('#b5c6d6', '#c9653c', state.sunsetFactor * 0.94),
+      '#28384d',
+      clamp01(state.nightFactor * 0.76 + state.rainIntensity * 0.68),
     );
-    const cloudSunlitTop = lerpHex(
-      lerpHex('#fbf4e6', '#ffcb7d', state.sunsetFactor * 0.88),
-      '#465a70',
-      clamp01(state.nightFactor * 0.78 + state.rainIntensity * 0.58),
+    const cloudRim = lerpHex(
+      lerpHex('#f7f9fc', '#ffc970', state.sunsetFactor * 0.95),
+      '#3a4f69',
+      clamp01(state.nightFactor * 0.8 + state.rainIntensity * 0.62),
     );
 
-    const bankOpacity = 0.38 + (1 - state.nightFactor * 0.48) * 0.38 + state.rainIntensity * 0.24;
-    const bankCount = 44;
+    const drawVolumetricCloudBank = (
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      opacityScale: number,
+    ) => {
+      const dAz = Math.abs(((cx - sunX + W * 1.5) % W) - W * 0.5) / (W * 0.5);
+      const sunProx =
+        clamp01(1 - dAz * 1.25) * (1 - state.nightFactor * 0.85) * (1 - state.rainIntensity * 0.6);
+      const localUnder = lerpHex(cloudMid, '#ff9842', (0.35 + sunProx * 0.65) * state.sunsetFactor);
+      const localRim = lerpHex(cloudRim, '#ffe8a8', (0.25 + sunProx * 0.65) * (1 - state.nightFactor));
+      const baseOp =
+        (0.54 + (1 - state.nightFactor * 0.45) * 0.34 + state.rainIntensity * 0.18) * opacityScale;
+
+      drawWrapped(cx, rx * 1.45, (wx) => {
+        // Luminous golden-amber backlit outer silver-lining halo (shifted slightly toward sun-side -X)
+        if (state.sunsetFactor > 0.18 && state.rainIntensity < 0.75) {
+          drawSoftPuff(
+            wx - rx * 0.12,
+            cy + ry * 0.16,
+            rx * 1.06,
+            ry * 0.68,
+            localRim,
+            baseOp * (0.48 + sunProx * 0.38) * state.sunsetFactor,
+          );
+        }
+
+        // Deep dramatic indigo-slate self-shadowed cloud belly (gives real 3D photographic relief!)
+        drawSoftPuff(wx, cy + ry * 0.24, rx * 1.02, ry * 0.62, cloudShadow, baseOp * 0.9);
+        drawSoftPuff(wx - rx * 0.38, cy + ry * 0.16, rx * 0.58, ry * 0.48, cloudShadow, baseOp * 0.78);
+        drawSoftPuff(wx + rx * 0.36, cy + ry * 0.18, rx * 0.54, ry * 0.46, cloudShadow, baseOp * 0.76);
+
+        // Warm amber-copper sunlit mid-deck
+        drawSoftPuff(wx - rx * 0.18, cy + ry * 0.04, rx * 0.82, ry * 0.56, localUnder, baseOp * 0.76);
+        drawSoftPuff(wx + rx * 0.2, cy + ry * 0.08, rx * 0.64, ry * 0.48, localUnder, baseOp * 0.68);
+
+        // Billowing cauliflower sunlit tops
+        drawSoftPuff(wx - rx * 0.32, cy - ry * 0.16, rx * 0.48, ry * 0.66, localRim, baseOp * 0.82);
+        drawSoftPuff(wx + rx * 0.02, cy - ry * 0.3, rx * 0.46, ry * 0.76, localRim, baseOp * 0.88);
+        drawSoftPuff(wx + rx * 0.3, cy - ry * 0.12, rx * 0.42, ry * 0.58, localRim, baseOp * 0.76);
+      });
+    };
+
+    // Curated hero cloud banks framing the Frame-1 Roxas Baywalk Northern (-Z -> u=0.75) & Bay (-X -> u=0.0) views
+    const heroBanks: ReadonlyArray<[number, number, number, number, number]> = [
+      [0.68, 0.415, 0.075, 0.026, 1.05],
+      [0.73, 0.385, 0.085, 0.032, 1.12],
+      [0.79, 0.425, 0.068, 0.024, 1.0],
+      [0.84, 0.375, 0.082, 0.03, 1.08],
+      [0.91, 0.41, 0.09, 0.03, 1.1],
+      [0.98, 0.39, 0.095, 0.034, 1.12],
+      [0.06, 0.42, 0.08, 0.028, 1.05],
+      [0.14, 0.38, 0.078, 0.03, 1.02],
+      [0.62, 0.435, 0.065, 0.022, 0.95],
+      [0.76, 0.448, 0.058, 0.018, 0.92],
+    ];
+    for (const [uNorm, vNorm, rxNorm, ryNorm, opScale] of heroBanks) {
+      drawVolumetricCloudBank(uNorm * W, vNorm * H, rxNorm * W, ryNorm * H, opScale);
+    }
+
+    // Procedural full-360 sky cumulus deck
+    const bankCount = 46;
     for (let i = 0; i < bankCount; i++) {
       const cx = crand() * W;
-      const cy = H * (0.25 + crand() * 0.17);
-      const rx = 44 + crand() * 98;
-      const ry = 13 + crand() * 23;
-
-      // Clouds closer to the sun azimuth get richer glowing coral-gold rim undersides
-      const dAz = Math.abs(((cx - sunX + W * 1.5) % W) - W * 0.5) / (W * 0.5);
-      const sunProximity = clamp01(1 - dAz * 1.45) * (1 - state.nightFactor * 0.85) * (1 - state.rainIntensity * 0.58);
-      const localUnder = lerpHex(cloudUnderlit, '#ffa65e', sunProximity * state.sunsetFactor * 0.85);
-      const localTop = lerpHex(cloudSunlitTop, '#ffebc2', sunProximity * 0.52);
-
-      drawWrapped(cx, rx * 1.35, (wx) => {
-        ctx.save();
-        // Deeper coastal-violet/slate shaded cumulus base for crisp depth
-        ctx.globalAlpha = bankOpacity * 0.82;
-        ctx.fillStyle = cloudShadow;
-        ctx.beginPath();
-        ctx.ellipse(wx, cy + ry * 0.34, rx * 1.06, ry * 0.74, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Luminous coral-gold backlit cloud underside
-        ctx.globalAlpha = bankOpacity * (0.68 + sunProximity * 0.3);
-        ctx.fillStyle = localUnder;
-        ctx.beginPath();
-        ctx.ellipse(wx - rx * 0.14, cy + ry * 0.15, rx * 0.88, ry * 0.66, 0, 0, Math.PI * 2);
-        ctx.ellipse(wx + rx * 0.22, cy + ry * 0.2, rx * 0.7, ry * 0.58, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Billowy sunlit top puffs
-        ctx.globalAlpha = bankOpacity * 0.94;
-        ctx.fillStyle = localTop;
-        ctx.beginPath();
-        ctx.ellipse(wx - rx * 0.32, cy - ry * 0.14, rx * 0.54, ry * 0.82, 0, 0, Math.PI * 2);
-        ctx.ellipse(wx + rx * 0.04, cy - ry * 0.35, rx * 0.52, ry * 0.98, 0, 0, Math.PI * 2);
-        ctx.ellipse(wx + rx * 0.34, cy - ry * 0.08, rx * 0.48, ry * 0.76, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      });
+      const cy = H * (0.28 + crand() * 0.175);
+      const rx = W * (0.042 + crand() * 0.082);
+      const ry = H * (0.016 + crand() * 0.028);
+      drawVolumetricCloudBank(cx, cy, rx, ry, 0.88);
     }
 
-    // 6. Layer 3: Moody Monsoon Storm Deck (only when rain builds)
-    if (state.rainIntensity > 0.22) {
-      const stormAlpha = clamp01((state.rainIntensity - 0.22) / 0.78) * 0.62;
-      for (let i = 0; i < 26; i++) {
+    // 6. Layer 3: Heavy Monsoon Storm Cumulonimbus Deck (rain > 0.2)
+    if (state.rainIntensity > 0.2) {
+      const stormAlpha = clamp01((state.rainIntensity - 0.2) / 0.8) * 0.76;
+      for (let i = 0; i < 36; i++) {
         const cx = crand() * W;
-        const cy = H * (0.19 + crand() * 0.23);
-        const rx = 80 + crand() * 130;
-        const ry = 18 + crand() * 28;
-        drawWrapped(cx, rx * 1.2, (wx) => {
-          ctx.save();
-          ctx.globalAlpha = stormAlpha * (0.55 + crand() * 0.45);
-          ctx.fillStyle = i % 3 === 0 ? '#3a4e60' : '#263747';
-          ctx.beginPath();
-          ctx.ellipse(wx, cy, rx, ry, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+        const cy = H * (0.16 + crand() * 0.28);
+        const rx = W * (0.08 + crand() * 0.14);
+        const ry = H * (0.03 + crand() * 0.055);
+        const col = i % 3 === 0 ? '#2f3f4f' : '#1b2733';
+        const localA = stormAlpha * (0.52 + crand() * 0.48);
+        drawWrapped(cx, rx * 1.25, (wx) => {
+          drawSoftPuff(wx, cy, rx, ry, col, localA);
         });
       }
     }
 
-    // 7. Distant Low Horizon Cloud Shelf & Manila Bay Atmospheric Mist Strip
-    const hGlow = ctx.createLinearGradient(0, H * 0.41, 0, H * 0.54);
+    // 7. Subtle Photographic Marine Horizon Mist Band (keeps skyline silhouette crisp, never washed out)
+    const hGlow = ctx.createLinearGradient(0, H * 0.43, 0, H * 0.53);
     const mistHex =
       state.sunsetFactor > 0.25
-        ? '#f5b281'
+        ? '#e59a5e'
         : state.rainIntensity > 0.4
-          ? '#7992a4'
-          : '#f3ebdc';
-    const mistAlpha = state.nightFactor > 0.6 ? 0.14 : state.sunsetFactor > 0.25 ? 0.36 : 0.24;
+          ? '#637687'
+          : '#c4d5e3';
+    const mistAlpha = state.nightFactor > 0.6 ? 0.14 : state.sunsetFactor > 0.25 ? 0.26 : 0.16;
     hGlow.addColorStop(0, rgbaFromHex(mistHex, 0));
     hGlow.addColorStop(0.55, rgbaFromHex(mistHex, mistAlpha));
     hGlow.addColorStop(1, rgbaFromHex(mistHex, 0));
     ctx.fillStyle = hGlow;
-    ctx.fillRect(0, H * 0.41, W, H * 0.13);
+    ctx.fillRect(0, H * 0.43, W, H * 0.1);
 
+    // Clean silky-smooth sky texture (pixel-exact IGN debanding runs in WebGPU PostProcessing
+    // at native screen resolution so zero magnified texel cross-hatch grid can ever appear!)
     this.skyTexture.needsUpdate = true;
+    this.refreshEnvironmentIBL();
   }
 
   update(
@@ -762,17 +901,17 @@ export class AtmosphereSystem {
 
     this.paintEquirectangularSky(state);
     this.scene.background = new THREE.Color(state.horizonColor);
-    this.scene.environmentIntensity = state.envIntensity + this.lightningFlash * 0.75;
+    this.scene.environmentIntensity = state.envIntensity + this.lightningFlash * 0.72;
     this.skyMesh.position.copy(cameraPos);
 
-    // Aerial-perspective tinting for layered Bataan / Corregidor mountain silhouettes
-    const baseMountainDeep = lerpHex('#33475c', '#18243a', state.nightFactor);
-    const sunsetMountainTint = lerpHex(baseMountainDeep, '#6b556a', state.sunsetFactor * 0.65);
+    // Authentic misty aerial-perspective tinting for distant Bataan & Corregidor volcanic silhouettes
+    const baseMountainDeep = lerpHex('#253447', '#0f1826', state.nightFactor);
+    const sunsetMountainTint = lerpHex(baseMountainDeep, '#4e3c4c', state.sunsetFactor * 0.62);
     for (const layer of this.mountainLayers) {
       const blended = lerpHex(
         sunsetMountainTint,
         state.horizonColor,
-        clamp01(layer.mistBlend * (0.65 + state.rainIntensity * 0.25)),
+        clamp01(layer.mistBlend * (0.58 + state.rainIntensity * 0.28)),
       );
       layer.mat.color.set(blended);
     }
@@ -786,7 +925,9 @@ export class AtmosphereSystem {
     this.sunHalo.position.copy(this.sunDisc.position);
     this.sunGodRays.position.copy(this.sunDisc.position);
 
-    const sunFade = clamp01((state.sunDirection.y + 0.12) / 0.18) * (1 - clamp01((state.rainIntensity - 0.45) / 0.45));
+    const sunFade =
+      clamp01((state.sunDirection.y + 0.12) / 0.18) *
+      (1 - clamp01((state.rainIntensity - 0.42) / 0.45));
     const showSun = sunFade > 0.02;
     this.sunDisc.visible = showSun;
     this.sunHalo.visible = showSun;
@@ -794,84 +935,99 @@ export class AtmosphereSystem {
 
     if (showSun) {
       (this.sunDisc.material as THREE.MeshBasicMaterial).color.set(
-        state.sunsetFactor > 0.25 ? '#ffe09c' : '#fff9e6',
+        state.sunsetFactor > 0.25 ? '#ffe4a8' : '#fffaf0',
       );
       const haloMat = this.sunHalo.material as THREE.SpriteMaterial;
-      haloMat.color.set(state.sunsetFactor > 0.25 ? '#ffab66' : '#ffe8a8');
-      haloMat.opacity = (0.58 + state.sunsetFactor * 0.3) * sunFade;
-      const haloScale = 148 + state.sunsetFactor * 54;
+      haloMat.color.set(state.sunsetFactor > 0.25 ? '#ffa454' : '#ffe8b8');
+      haloMat.opacity = (0.52 + state.sunsetFactor * 0.28) * sunFade;
+      const haloScale = 140 + state.sunsetFactor * 52;
       this.sunHalo.scale.set(haloScale, haloScale, 1);
 
       const raysMat = this.sunGodRays.material as THREE.SpriteMaterial;
-      raysMat.color.set(state.sunsetFactor > 0.25 ? '#f29572' : '#f7e0a8');
-      raysMat.opacity = (0.22 + state.sunsetFactor * 0.42) * sunFade;
-      const raysScale = 310 + state.sunsetFactor * 115;
+      raysMat.color.set(state.sunsetFactor > 0.25 ? '#eb8f56' : '#f5dfa8');
+      raysMat.opacity = (0.18 + state.sunsetFactor * 0.34) * sunFade;
+      const raysScale = 295 + state.sunsetFactor * 105;
       this.sunGodRays.scale.set(raysScale, raysScale, 1);
     }
 
-    // Primary Key Light
+    // Primary Key Light with shadow-texel snapping to eliminate shadow shimmer while driving
     const lightDir =
       state.nightFactor > 0.8
         ? new THREE.Vector3(0.45, 0.72, -0.35).normalize()
-        : new THREE.Vector3(sunDir.x, Math.max(0.28, sunDir.y), sunDir.z).normalize();
+        : new THREE.Vector3(sunDir.x, Math.max(0.26, sunDir.y), sunDir.z).normalize();
 
-    this.sunLight.position.copy(focusPos).addScaledVector(lightDir, 150);
-    this.sunLight.target.position.copy(focusPos);
+    const texelWorldSize = (128 * 2) / 4096;
+    const snapX = Math.round(focusPos.x / texelWorldSize) * texelWorldSize;
+    const snapZ = Math.round(focusPos.z / texelWorldSize) * texelWorldSize;
+    const snappedFocus = new THREE.Vector3(snapX, 0, snapZ);
+
+    this.sunLight.position.copy(snappedFocus).addScaledVector(lightDir, 155);
+    this.sunLight.target.position.copy(snappedFocus);
+    this.sunLight.target.updateMatrixWorld();
     this.sunLight.color.set(state.sunColor);
     if (this.lightningFlash > 0.05) {
       this.sunLight.color.lerp(new THREE.Color('#dbeafe'), this.lightningFlash * 0.88);
     }
-    this.sunLight.intensity = state.sunIntensity + this.lightningFlash * 4.4;
+    this.sunLight.intensity = state.sunIntensity + this.lightningFlash * 4.5;
 
-    // Opposing Cool Coastal Teal Rim/Fill Light for concept-art shadow clarity
+    // Opposing Cool Atmospheric Fill Light
     this.rimLight.position
       .copy(focusPos)
-      .add(new THREE.Vector3(-lightDir.x * 115, 72, -lightDir.z * 115));
+      .add(new THREE.Vector3(-lightDir.x * 115, 76, -lightDir.z * 115));
     this.rimLight.target.position.copy(focusPos);
+    this.rimLight.target.updateMatrixWorld();
     this.rimLight.color.set(state.rimColor);
     this.rimLight.intensity = state.rimIntensity + this.lightningFlash * 1.1;
 
     this.hemiLight.color.set(state.hemiSkyColor);
     this.hemiLight.groundColor.set(state.hemiGroundColor);
-    this.hemiLight.intensity = state.hemiIntensity + this.lightningFlash * 1.45;
+    this.hemiLight.intensity = state.hemiIntensity + this.lightningFlash * 1.35;
 
     this.fog.color.set(state.fogColor);
     if (this.lightningFlash > 0.05) {
-      this.fog.color.lerp(new THREE.Color('#bfd8ee'), this.lightningFlash * 0.35);
+      this.fog.color.lerp(new THREE.Color('#b6cfe8'), this.lightningFlash * 0.35);
     }
     this.fog.density = state.fogDensity;
 
-    // Richer wind-slanted monsoon rain streaks
-    this.rainPoints.visible = state.rainIntensity > 0.04;
+    // Soft translucent monsoon rain streaks ONLY during real storms (rainIntensity > 0.40)
+    // Neon Night (rainIntensity = 0.25) stays rain-free in the air while keeping post-rain SSR puddles!
+    const activeStormRain = clamp01((state.rainIntensity - 0.4) / 0.6);
+    this.rainPoints.visible = activeStormRain > 0.02;
     if (this.rainPoints.visible) {
       const mat = this.rainPoints.material as THREE.LineBasicMaterial;
-      mat.opacity = Math.min(0.74, state.rainIntensity * 0.7 + this.lightningFlash * 0.2);
+      mat.opacity = Math.min(0.42, 0.14 + activeStormRain * 0.24 + this.lightningFlash * 0.14);
       mat.color
-        .set(lerpHex('#d8eef8', '#f5d2b5', state.sunsetFactor * 0.45))
-        .lerp(new THREE.Color('#ffffff'), this.lightningFlash * 0.7);
+        .set(lerpHex('#9ab8d4', '#cfb6a0', state.sunsetFactor * 0.35))
+        .lerp(new THREE.Color('#dceeff'), this.lightningFlash * 0.65);
       this.rainPoints.position.set(cameraPos.x, cameraPos.y - 16, cameraPos.z);
 
-      const windX = -(4.8 + state.rainIntensity * 3.4);
+      const windX = -(4.6 + activeStormRain * 3.4);
       const posAttr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.rainCount; i++) {
         const idx = i * 6;
-        const speed = this.rainSpeeds[i] * (0.68 + state.rainIntensity * 0.56);
+        const speed = this.rainSpeeds[i] * (0.72 + activeStormRain * 0.52);
         this.rainPositions[idx + 1] -= speed * dt;
         this.rainPositions[idx + 4] -= speed * dt;
         this.rainPositions[idx] += windX * dt;
         this.rainPositions[idx + 3] += windX * dt;
 
         if (this.rainPositions[idx + 1] < -10) {
-          const rx = (Math.random() - 0.5) * 104;
-          const ry = 40 + Math.random() * 16;
-          const rz = (Math.random() - 0.5) * 104;
-          const rLen = this.rainLengths[i] * (0.85 + state.rainIntensity * 0.35);
+          let rx = (Math.random() - 0.5) * 96;
+          let rz = (Math.random() - 0.5) * 96;
+          if (rx * rx + rz * rz < 30.25) {
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 6.0 + Math.random() * 14;
+            rx = Math.cos(ang) * rad;
+            rz = Math.sin(ang) * rad;
+          }
+          const ry = 38 + Math.random() * 16;
+          const rLen = this.rainLengths[i] * (0.85 + activeStormRain * 0.32);
           this.rainPositions[idx] = rx;
           this.rainPositions[idx + 1] = ry;
           this.rainPositions[idx + 2] = rz;
-          this.rainPositions[idx + 3] = rx - rLen * 0.17;
+          this.rainPositions[idx + 3] = rx - rLen * 0.14;
           this.rainPositions[idx + 4] = ry - rLen;
-          this.rainPositions[idx + 5] = rz + rLen * 0.07;
+          this.rainPositions[idx + 5] = rz + rLen * 0.06;
         }
       }
       posAttr.needsUpdate = true;
@@ -882,6 +1038,8 @@ export class AtmosphereSystem {
 
   dispose(): void {
     this.scene.environment = null;
+    this.pmremRT?.dispose();
+    this.pmremGenerator?.dispose();
     this.skyTexture.dispose();
     this.skyMesh.geometry.dispose();
     (this.skyMesh.material as THREE.Material).dispose();

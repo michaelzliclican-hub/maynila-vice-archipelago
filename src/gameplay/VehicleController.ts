@@ -5,6 +5,10 @@ import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
 import { createVehicleRig, type VehicleRig } from './VehicleFactory';
 import { VEHICLE_SPECS, type VehicleSpec } from './VehicleSpecs';
 
+// Syncs live atmosphere nightFactor from Engine's parked-vehicle loop to the player-driven vehicle
+// even when PlayerController.update() is invoked with its original 6-argument signature.
+let lastObservedNightFactor = 0.28;
+
 export interface VehicleInput {
   throttle: number; // -1..1
   steer: number; // -1..1 (positive = left)
@@ -88,7 +92,9 @@ export class DrivableVehicle {
       this.controller.setWheelSideFrictionStiffness(idx, w.isFront ? 1.1 : 1.0);
     });
 
-    this.rig = createVehicleRig(params.type, params.textures, this.colorIndex);
+    this.rig = createVehicleRig(params.type, params.textures, this.colorIndex, {
+      enableSpotLights: true,
+    });
     this.rig.root.position.set(params.position.x, params.position.y, params.position.z);
     this.rig.root.quaternion.copy(q);
     params.scene.add(this.rig.root);
@@ -135,7 +141,14 @@ export class DrivableVehicle {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   }
 
-  stepPhysics(dt: number, input: VehicleInput, isPlayerDriven: boolean, nightFactor: number): void {
+  stepPhysics(dt: number, input: VehicleInput, isPlayerDriven: boolean, nightFactor?: number): void {
+    if (!isPlayerDriven && nightFactor !== undefined) {
+      lastObservedNightFactor = nightFactor;
+    } else if (nightFactor !== undefined && nightFactor > 0) {
+      lastObservedNightFactor = nightFactor;
+    }
+    const effectiveNight = nightFactor !== undefined ? nightFactor : lastObservedNightFactor;
+
     const speedKmh = this.getSpeedKmh();
     const speedFactor = Math.max(0.45, 1 - speedKmh / (this.spec.maxSpeedKmh * 1.4));
     const targetSteer = input.steer * this.spec.maxSteerAngle * speedFactor;
@@ -179,10 +192,27 @@ export class DrivableVehicle {
     const angVel = this.body.angvel();
     this.body.setAngvel({ x: angVel.x * 0.9, y: angVel.y, z: angVel.z * 0.88 }, true);
 
-    // Brake/headlight emissives
+    // Brake/headlight emissives + controlled GTA 5 low-beam THREE.SpotLight road pools
     const isBraking = isPlayerDriven && (input.handbrake || (input.throttle < 0 && speedMs > 0.5));
-    this.rig.brakeLightsMat.emissiveIntensity = isBraking ? 3.2 : 0.4 + nightFactor * 0.9;
-    this.rig.headLightsMat.emissiveIntensity = 0.55 + nightFactor * 2.8 + (isPlayerDriven ? 0.8 : 0);
+    // Crisp ruby LED tail-light blades visible in Sunset (~1.85) & Neon Night (~2.45), flaring bright on brake (4.2)
+    this.rig.brakeLightsMat.emissiveIntensity = isBraking ? 4.2 : 1.45 + effectiveNight * 1.0;
+    this.rig.headLightsMat.emissiveIntensity = 0.65 + effectiveNight * 2.8 + (isPlayerDriven ? 0.85 : 0);
+
+    if (this.rig.setHeadlightBeam) {
+      if (isPlayerDriven) {
+        // Controlled low-beam intensity: subtle ~14 at sunset, ~42 at monsoon, ~78 at Neon Night
+        // Illuminates 30-40m of wet dark asphalt cleanly without blowing out overhead signs/poles
+        const beamFactor = THREE.MathUtils.clamp((effectiveNight - 0.14) / 0.86, 0, 1);
+        const beamIntensity = beamFactor > 0.02 ? 8 + beamFactor * 70 : 0;
+        this.rig.setHeadlightBeam(beamIntensity, beamIntensity > 1, false);
+      } else if (this.isHero && effectiveNight > 0.32) {
+        // Subtle single curb pool on parked hero vehicles at dusk/night without GPU bloat
+        const curbFactor = THREE.MathUtils.clamp((effectiveNight - 0.32) / 0.68, 0, 1);
+        this.rig.setHeadlightBeam(14 + curbFactor * 26, true, true);
+      } else {
+        this.rig.setHeadlightBeam(0, false, true);
+      }
+    }
 
     this.syncVisuals(dt, speedMs);
   }

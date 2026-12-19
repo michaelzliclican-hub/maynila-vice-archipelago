@@ -1,5 +1,34 @@
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
+import { PostProcessing, WebGPURenderer } from 'three/webgpu';
+import {
+  blendColor,
+  clamp,
+  dot,
+  float,
+  fract,
+  max,
+  metalness,
+  mix,
+  mrt,
+  normalView,
+  output,
+  pass,
+  pow,
+  renderOutput,
+  roughness,
+  screenCoordinate,
+  screenUV,
+  smoothstep,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
+import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { AudioEngine } from '@/audio/AudioEngine';
 import { InputManager } from './InputManager';
@@ -33,6 +62,12 @@ export class MaynilaEngine {
   private readonly canvas: HTMLCanvasElement;
   private renderer!: AnyRenderer;
   private rendererBackend: RendererBackend = 'webgpu';
+  private postProcessing: PostProcessing | null = null;
+  private postBloomStrength: { value: number } | null = null;
+  private postSsrOpacity: { value: number } | null = null;
+  private postNightUniform: { value: number } | null = null;
+  private postRainUniform: { value: number } | null = null;
+  private postSunsetUniform: { value: number } | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private world!: RAPIER.World;
@@ -77,7 +112,7 @@ export class MaynilaEngine {
     store.updateFromEngine({ loadingStage: 'Initializing WebGPU / TSL renderer...' });
     let useNodeMaterials = false;
 
-    // Try modern Three.js WebGPURenderer (built-in WGSL + WebGL2 fallback)
+    // Modern Three.js WebGPURenderer (built-in WGSL + WebGL2 fallback)
     try {
       const wgpu = new WebGPURenderer({
         canvas: this.canvas,
@@ -87,8 +122,9 @@ export class MaynilaEngine {
       wgpu.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       wgpu.setSize(window.innerWidth, window.innerHeight, false);
       wgpu.shadowMap.enabled = true;
+      wgpu.shadowMap.type = THREE.PCFSoftShadowMap;
       wgpu.toneMapping = THREE.ACESFilmicToneMapping;
-      wgpu.toneMappingExposure = 1.22;
+      wgpu.toneMappingExposure = 1.12;
       await wgpu.init();
       if (this.disposed) {
         wgpu.dispose();
@@ -112,7 +148,7 @@ export class MaynilaEngine {
       gl.shadowMap.enabled = true;
       gl.shadowMap.type = THREE.PCFSoftShadowMap;
       gl.toneMapping = THREE.ACESFilmicToneMapping;
-      gl.toneMappingExposure = 1.22;
+      gl.toneMappingExposure = 1.12;
       this.rendererBackend = gl.capabilities.isWebGL2 ? 'webgl2' : 'webgl';
       this.renderer = gl;
       useNodeMaterials = false;
@@ -123,7 +159,7 @@ export class MaynilaEngine {
     store.updateFromEngine({ loadingStage: 'Generating Manila Bay & Philippine districts...' });
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
-      58,
+      50,
       Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
       0.25,
       1400,
@@ -132,7 +168,7 @@ export class MaynilaEngine {
     this.world = new RAPIER.World({ x: 0, y: -15.5, z: 0 });
     this.textures = createProceduralTexturePack();
     this.materials = createMaterialRegistry(this.textures, useNodeMaterials);
-    this.atmosphere = new AtmosphereSystem(this.scene);
+    this.atmosphere = new AtmosphereSystem(this.scene, this.renderer);
 
     this.layout = generateCityLayout(2026);
     this.city = buildCity(this.layout, this.world, this.materials, this.textures);
@@ -168,6 +204,16 @@ export class MaynilaEngine {
       onToggleSunglasses: () => commandBus.dispatch({ type: 'TOGGLE_SUNGLASSES' }),
     });
 
+    // Launch Frame 1 seated directly behind the wheel of hero Coastal GT on Roxas Baywalk Blvd!
+    this.seatPlayerInHeroVehicle();
+
+    // Ensure every geometry in the scene (including shared THREE.Sprite & LineSegments) has a normal attribute
+    // so WebGPU MRT normalView never emits missing-normal console warnings!
+    this.ensureSceneGeometryNormals();
+
+    // Wire WebGPU PostProcessing pipeline (GTAO + Denoise -> SSR -> HDR Bloom -> Filmic Grade -> FXAA)
+    this.setupPostProcessing();
+
     // Unlock WebAudio on first pointer click inside viewport
     this.canvas.addEventListener('pointerdown', this.handleFirstGesture, { once: true });
 
@@ -184,6 +230,7 @@ export class MaynilaEngine {
     (window as unknown as Record<string, unknown>).__MAYNILA_ENGINE__ = {
       getTelemetry: () => ({
         backend: this.rendererBackend,
+        postProcessingActive: Boolean(this.postProcessing),
         gameMode: this.gameMode,
         timeOfDay: this.timeOfDay,
         weather: this.weather,
@@ -212,8 +259,8 @@ export class MaynilaEngine {
       layout: this.layout,
     };
 
-    // Initial atmosphere pass so frame 1 is gorgeous immediately
-    this.atmosphere.update(
+    // Initial atmosphere pass so frame 1 is photorealistic immediately
+    const initialAtmo = this.atmosphere.update(
       0,
       this.timeOfDay,
       this.weather,
@@ -221,6 +268,17 @@ export class MaynilaEngine {
       this.player.position,
       this.camera.position,
     );
+    this.materials.updateUniforms({
+      time: 0,
+      rainIntensity: initialAtmo.rainIntensity,
+      nightFactor: initialAtmo.nightFactor,
+      sunDir: new THREE.Vector3(
+        initialAtmo.sunDirection.x,
+        initialAtmo.sunDirection.y,
+        initialAtmo.sunDirection.z,
+      ),
+      sunColor: new THREE.Color(initialAtmo.sunColor),
+    });
 
     useGameStore.getState().updateFromEngine({
       initialized: true,
@@ -234,6 +292,197 @@ export class MaynilaEngine {
 
     this.lastFrameTime = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private seatPlayerInHeroVehicle(): void {
+    const heroGT = this.vehicles.find((v) => v.id === 'hero-sportscar') ?? this.vehicles[0];
+    if (!heroGT) return;
+    this.player.enterVehicle(heroGT);
+    // Snap chase camera directly behind hero Coastal GT before Frame 1 renders
+    this.player.update(FIXED_DT, this.input, this.camera, this.vehicles, this.gameMode, true);
+  }
+
+  private ensureSceneGeometryNormals(): void {
+    const visited = new Set<THREE.BufferGeometry>();
+    this.scene.traverse((obj) => {
+      const geom = (obj as { geometry?: THREE.BufferGeometry }).geometry;
+      if (!geom || !geom.isBufferGeometry || visited.has(geom)) return;
+      visited.add(geom);
+      if (!geom.hasAttribute('normal')) {
+        const pos = geom.getAttribute('position');
+        if (pos && pos.count > 0) {
+          const normals = new Float32Array(pos.count * 3);
+          for (let i = 0; i < pos.count; i++) {
+            normals[i * 3 + 1] = 1;
+          }
+          geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        }
+      }
+    });
+  }
+
+  private setupPostProcessing(): void {
+    if (!(this.renderer instanceof WebGPURenderer) || this.rendererBackend !== 'webgpu') {
+      this.postProcessing = null;
+      return;
+    }
+
+    try {
+      const post = new PostProcessing(this.renderer);
+
+      const scenePass = pass(this.scene, this.camera);
+
+      // Compute smart SSR reflectivity mask in the MRT pass:
+      // Non-PBR materials (sky dome, sun, sprites, rain) have roughness === 0 -> skipped by SSR!
+      // Glossy wet asphalt puddles, ocean, clearcoat car paint, and CBD glass reflect crisply!
+      const isPbrSurface = smoothstep(float(0.004), float(0.012), roughness);
+      const smoothDielectric = smoothstep(float(0.32), float(0.04), roughness)
+        .mul(isPbrSurface)
+        .mul(0.84);
+      const metallicReflect = metalness.mul(smoothstep(float(0.62), float(0.05), roughness));
+      const ssrReflectivity = max(metallicReflect, smoothDielectric);
+
+      scenePass.setMRT(
+        mrt({
+          output,
+          normal: normalView,
+          metalness: ssrReflectivity,
+          roughness,
+        }),
+      );
+
+      const scenePassColor = scenePass.getTextureNode('output');
+      const scenePassNormal = scenePass.getTextureNode('normal');
+      const scenePassDepth = scenePass.getTextureNode('depth');
+      const scenePassMetalness = scenePass.getTextureNode('metalness');
+
+      // 1. GTAO + Edge-Preserving Denoise (tuned to 8 samples + denoise for crisp occlusion & high CBD/Monsoon FPS)
+      const aoPass = ao(scenePassDepth, scenePassNormal, this.camera);
+      aoPass.resolutionScale = 0.5;
+      aoPass.radius.value = 0.65;
+      aoPass.thickness.value = 1.25;
+      aoPass.distanceExponent.value = 1.4;
+      aoPass.scale.value = 1.12;
+      aoPass.samples.value = 8;
+
+      const denoisePass = denoise(
+        aoPass.getTextureNode(),
+        scenePassDepth,
+        scenePassNormal,
+        this.camera,
+      );
+      denoisePass.radius.value = 4.0;
+      denoisePass.lumaPhi.value = 5.0;
+      denoisePass.depthPhi.value = 5.0;
+      denoisePass.normalPhi.value = 5.0;
+
+      const aoFactor = mix(float(0.36), float(1.0), clamp(denoisePass.r, float(0), float(1)));
+      const colorWithAO = vec4(scenePassColor.rgb.mul(aoFactor), float(1.0));
+
+      // 2. Live Screen-Space Reflections (wet monsoon puddles, ocean, glossy car clearcoat, glass towers)
+      const ssrPass = ssr(
+        scenePassColor,
+        scenePassDepth,
+        scenePassNormal,
+        scenePassMetalness,
+        this.camera,
+      );
+      ssrPass.resolutionScale = 0.5;
+      ssrPass.maxDistance.value = 24;
+      ssrPass.thickness.value = 0.35;
+      ssrPass.opacity.value = 0.72;
+
+      const colorWithSSR = blendColor(colorWithAO, ssrPass);
+
+      // 3. Subtle HDR Bloom (headlights, billboards, neon windows, streetlamps, Manila Bay sun glitter)
+      const bloomPass = bloom(colorWithSSR, 0.22, 0.42, 0.94);
+      bloomPass.smoothWidth.value = 0.26;
+      const hdrComposite = vec4(colorWithSSR.rgb.add(bloomPass.rgb), float(1.0));
+
+      // 4. ACES Filmic Tone Mapping + Linear->sRGB via renderOutput()
+      const tonemapped = renderOutput(hdrComposite);
+
+      // 5. GTA 5 Photographic Filmic Color Grading (rich sunlit highlights, natural contrast, cool-slate shadow lift)
+      const uPostNight = uniform(0);
+      const uPostRain = uniform(0);
+      const uPostSunset = uniform(0.85);
+
+      const baseRgb = clamp(tonemapped.rgb, float(0), float(1));
+      // Gentle S-curve photographic contrast (punchy Los Santos / Metro Manila dynamic range, zero haze)
+      const sCurve = baseRgb.mul(baseRgb).mul(vec3(3.0).sub(baseRgb.mul(2.0)));
+      const contrastCol = mix(baseRgb, sCurve, float(0.14));
+
+      const luma = dot(contrastCol, vec3(0.2126, 0.7152, 0.0722));
+      const shadowMask = pow(float(1.0).sub(luma), float(2.2));
+      const highlightMask = pow(luma, float(1.8));
+
+      // Subtle cool-slate shadow lift (prevents muddy/greenish blacks)
+      const shadowLift = vec3(0.01, 0.016, 0.026).mul(
+        mix(float(1.0), float(0.65), uPostNight),
+      );
+      // Warm sunlit golden highlight bias in clear day/sunset, neutral-cool in monsoon
+      const warmHighTint = mix(
+        vec3(1.032, 1.006, 0.962),
+        vec3(0.985, 1.005, 1.03),
+        clamp(uPostRain.mul(0.75).add(uPostNight.mul(0.6)), float(0), float(1)),
+      );
+      const sunsetBoost = mix(vec3(1.0, 1.0, 1.0), vec3(1.028, 0.996, 0.955), uPostSunset.mul(0.65));
+
+      const liftedRgb = contrastCol.add(shadowLift.mul(shadowMask));
+      const tintedRgb = liftedRgb.mul(
+        mix(vec3(1.0), warmHighTint.mul(sunsetBoost), highlightMask),
+      );
+
+      // Natural photographic saturation balance
+      const gradeLuma = dot(tintedRgb, vec3(0.2126, 0.7152, 0.0722));
+      const satAmount = mix(
+        mix(float(1.08), float(0.97), uPostRain),
+        float(1.1),
+        uPostNight,
+      );
+      const saturatedRgb = mix(vec3(gradeLuma), tintedRgb, satAmount);
+
+      // Subtle photographic lens vignette (8% corner framing) + exact pixel-space Interleaved Gradient Noise
+      // (Jimenez 2014) triangular debanding dither — eliminates 8-bit sky/fog banding with ZERO grid pattern!
+      const centeredUv = screenUV.sub(0.5);
+      const vigDist = dot(centeredUv, centeredUv);
+      const vignette = clamp(float(1.0).sub(vigDist.mul(0.32)), float(0.88), float(1.0));
+      const ignA = fract(
+        float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))),
+      );
+      const ignB = fract(
+        float(52.9829189).mul(
+          fract(dot(screenCoordinate.xy.add(vec2(17.0, 59.0)), vec2(0.06711056, 0.00583715))),
+        ),
+      );
+      const ditherNoise = ignA.sub(ignB).mul(0.75 / 255.0);
+      const gradedRgb = clamp(
+        saturatedRgb.mul(vignette).add(vec3(ditherNoise, ditherNoise, ditherNoise)),
+        float(0),
+        float(1),
+      );
+
+      // 6. FXAA Anti-Aliasing on sRGB graded image (requires outputColorTransform = false)
+      const aaOutput = fxaa(vec4(gradedRgb, float(1.0)));
+
+      post.outputColorTransform = false;
+      post.outputNode = aaOutput;
+
+      this.postProcessing = post;
+      this.postBloomStrength = bloomPass.strength;
+      this.postSsrOpacity = ssrPass.opacity;
+      this.postNightUniform = uPostNight;
+      this.postRainUniform = uPostRain;
+      this.postSunsetUniform = uPostSunset;
+    } catch {
+      // Graceful fallback to direct renderer.render() if PostProcessing fails to construct
+      this.postProcessing = null;
+      this.postBloomStrength = null;
+      this.postSsrOpacity = null;
+      this.postNightUniform = null;
+      this.postRainUniform = null;
+      this.postSunsetUniform = null;
+    }
   }
 
   private handleFirstGesture = (): void => {
@@ -506,6 +755,8 @@ export class MaynilaEngine {
           ),
           this.layout.playerSpawn.yaw,
         );
+        // Restore cinematic hero Coastal GT driving view on Roxas Baywalk Blvd
+        this.seatPlayerInHeroVehicle();
         store.showToast('World reset to Roxas Baywalk Sunset');
         this.syncUIState();
         return;
@@ -603,15 +854,38 @@ export class MaynilaEngine {
       sunColor: new THREE.Color(atmo.sunColor),
     });
 
+    // Dynamically tune exposure & WebGPU PostProcessing uniforms to match time-of-day & monsoon wetness
+    this.renderer.toneMappingExposure = 1.12 + atmo.nightFactor * 0.1 + atmo.rainIntensity * 0.04;
+    if (this.postBloomStrength) {
+      this.postBloomStrength.value =
+        0.16 + atmo.sunsetFactor * 0.1 + atmo.nightFactor * 0.16 + atmo.rainIntensity * 0.04;
+    }
+    if (this.postSsrOpacity) {
+      this.postSsrOpacity.value = 0.58 + atmo.rainIntensity * 0.28 + atmo.nightFactor * 0.12;
+    }
+    if (this.postNightUniform) this.postNightUniform.value = atmo.nightFactor;
+    if (this.postRainUniform) this.postRainUniform.value = atmo.rainIntensity;
+    if (this.postSunsetUniform) this.postSunsetUniform.value = atmo.sunsetFactor;
+
     // Fixed-timestep physics & gameplay update
     this.accumulator += rawDt;
     while (this.accumulator >= FIXED_DT) {
       this.accumulator -= FIXED_DT;
 
       if (!this.simPaused) {
+        const vehicleLightFactor = Math.max(
+          atmo.nightFactor,
+          atmo.rainIntensity * 0.55,
+          atmo.sunsetFactor * 0.35,
+        );
         for (const v of this.vehicles) {
           if (v !== this.player.activeVehicle) {
-            v.stepPhysics(FIXED_DT, { throttle: 0, steer: 0, handbrake: false }, false, atmo.nightFactor);
+            v.stepPhysics(
+              FIXED_DT,
+              { throttle: 0, steer: 0, handbrake: false },
+              false,
+              vehicleLightFactor,
+            );
           }
         }
         const playerResult = this.player.update(
@@ -621,10 +895,13 @@ export class MaynilaEngine {
           this.vehicles,
           this.gameMode,
           false,
+          vehicleLightFactor,
         );
         if (playerResult.enteredOrExited === 'enter') {
           this.audio.unlock();
-          useGameStore.getState().showToast(`Driving ${this.player.activeVehicle?.label ?? 'Vehicle'}`);
+          useGameStore
+            .getState()
+            .showToast(`Driving ${this.player.activeVehicle?.label ?? 'Vehicle'}`);
         }
         this.world.step();
         this.traffic.update(FIXED_DT, this.player.position, atmo.nightFactor);
@@ -644,7 +921,18 @@ export class MaynilaEngine {
       distanceToShore: Math.max(0, this.player.position.x - this.layout.shoreX),
     });
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.postProcessing) {
+      try {
+        this.postProcessing.render();
+      } catch {
+        // Runtime fallback if PostProcessing shader compilation or target fails on a GPU
+        this.postProcessing.dispose();
+        this.postProcessing = null;
+        this.renderer.render(this.scene, this.camera);
+      }
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // Throttled HUD state sync (~15 Hz)
     this.uiSyncAccum += rawDt;
@@ -721,6 +1009,8 @@ export class MaynilaEngine {
     window.removeEventListener('resize', this.handleResize);
     commandBus.setHandler(null);
     useGameStore.getState().setSnapshotGetter(null);
+    this.postProcessing?.dispose();
+    this.postProcessing = null;
     this.input?.dispose();
     this.player?.dispose();
     this.audio.dispose();

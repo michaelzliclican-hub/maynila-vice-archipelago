@@ -3,25 +3,32 @@ import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   abs,
   cameraPosition,
+  cameraViewMatrix,
   clamp,
   color,
   cos,
+  cross,
   dot,
   float,
   floor,
+  fract,
   max,
+  min,
   mix,
+  normalMap,
   normalize,
   normalWorld,
   positionLocal,
   positionWorld,
   pow,
+  select,
   sin,
   smoothstep,
   texture,
   uniform,
   vec2,
   vec3,
+  vec4,
 } from 'three/tsl';
 import type { ProceduralTexturePack } from './proceduralTextures';
 
@@ -46,15 +53,35 @@ export interface MaterialRegistry {
   dispose: () => void;
 }
 
+interface PbrMapSetLike {
+  albedo?: THREE.CanvasTexture | null;
+  normal?: THREE.CanvasTexture | null;
+  roughness?: THREE.CanvasTexture | null;
+  ao?: THREE.CanvasTexture | null;
+}
+
+type ExtendedTexturePack = ProceduralTexturePack & {
+  asphaltPbr?: PbrMapSetLike;
+  concretePbr?: PbrMapSetLike;
+  cobblePbr?: PbrMapSetLike;
+  oldTownPbr?: PbrMapSetLike;
+  pierTimberPbr?: PbrMapSetLike;
+  cbdGlassPbr?: PbrMapSetLike;
+  cbdRoomAtlas?: THREE.CanvasTexture | null;
+};
+
 /**
- * MAYNILA Concept Palette anchors:
- * Cream #F3EBDC, Coastal Teal #4E9A98, Coral #E98B74,
- * Manila Gold #D8A855, Charcoal #32353D, Olive #545946.
+ * Photorealistic GTA 5 Metro Manila TSL + PBR Material Registry:
+ * - Dark weathered asphalt with PBR normal/roughness/AO + mirror-smooth wet puddles for live SSR
+ * - Deep Manila Bay tropical marine ocean with analytical wave normals, Fresnel, sun glitter & breaking foam
+ * - CBD glass skyscrapers with real 3D TSL interior room box-projection parallax + exterior curtain-wall glass
+ * - Weathered Baywalk concrete promenade, coral-stone seawall, and Intramuros adobe plaster
  */
 export function createMaterialRegistry(
-  textures: ProceduralTexturePack,
+  rawTextures: ProceduralTexturePack,
   useNodeMaterials: boolean,
 ): MaterialRegistry {
+  const textures = rawTextures as ExtendedTexturePack;
   const disposable: THREE.Material[] = [];
   const register = <T extends THREE.Material>(m: T): T => {
     disposable.push(m);
@@ -68,17 +95,18 @@ export function createMaterialRegistry(
       const uNight = uniform(0);
       const uSunset = uniform(0.85);
       const uSunDir = uniform(new THREE.Vector3(-0.85, 0.25, 0.2).normalize());
-      const uSunColor = uniform(new THREE.Color('#ffbd7a'));
+      const uSunColor = uniform(new THREE.Color('#ffad5e'));
 
       const sunDirN = normalize(uSunDir);
       const viewDirW = normalize(cameraPosition.sub(positionWorld));
       const worldN = normalize(normalWorld);
       const ndv = clamp(dot(worldN, viewDirW), float(0), float(1));
-      const baseFresnel = pow(float(1).sub(ndv), float(3.2));
+      const baseFresnel = pow(float(1).sub(ndv), float(3.4));
       const sunFacing = smoothstep(float(-0.15), float(0.75), dot(worldN, sunDirN));
-      const coolFacing = smoothstep(float(-0.15), float(0.75), dot(worldN, sunDirN.negate()));
-      const coolTealRim = color('#54b4b0');
-      const warmGoldTint = color('#e2ad62');
+
+      // Helper: Transform a world-space normal vector cleanly into view space for TSL normalNode
+      const worldNormalToView = (wn: ReturnType<typeof normalize>) =>
+        normalize(cameraViewMatrix.mul(vec4(wn, float(0))).xyz);
 
       // Helper: Domain-warped organic 2D noise in [0, 1]
       const organicNoise2D = (
@@ -96,348 +124,499 @@ export function createMaterialRegistry(
         return o1.mul(0.54).add(o2.mul(0.31)).add(o3.mul(0.15));
       };
 
-      // Helper: Fine crisp mineral micro-grain in [-1, 1] (high spatial frequency, zero blotches)
+      // Helper: High-frequency mineral micro-grain in [-1, 1]
       const fineMicroGrain = (px: ReturnType<typeof float>, pz: ReturnType<typeof float>) => {
-        const g1 = sin(px.mul(17.3).add(pz.mul(11.9))).mul(cos(pz.mul(19.7).sub(px.mul(13.1))));
-        const g2 = sin(px.mul(37.1).sub(pz.mul(29.3)).add(1.7)).mul(cos(px.mul(23.9).add(pz.mul(41.3))));
+        const g1 = sin(px.mul(19.3).add(pz.mul(13.7))).mul(cos(pz.mul(21.7).sub(px.mul(14.3))));
+        const g2 = sin(px.mul(41.1).sub(pz.mul(31.3)).add(1.7)).mul(cos(px.mul(27.9).add(pz.mul(43.3))));
         return g1.mul(0.6).add(g2.mul(0.4));
       };
 
       // -----------------------------------------------------------------------
-      // 1. Crisp Slate-Charcoal Asphalt + Glassy Storm-Slate Monsoon Puddles
+      // 1. Dark Weathered Metro Manila Asphalt + Live SSR Wet Monsoon Puddles
       // -----------------------------------------------------------------------
       const roadMat = register(new MeshStandardNodeMaterial());
       const rx = positionWorld.x;
       const rz = positionWorld.z;
+      const roadUv = vec2(rx, rz).mul(0.145);
 
-      // Sample procedural asphalt texture in world-space UVs for crisp fine mineral aggregate
-      const asphaltSample = textures.roadAsphalt
-        ? texture(textures.roadAsphalt, vec2(rx, rz).mul(0.14)).rgb
-        : null;
-      const microGrain = fineMicroGrain(rx, rz).mul(0.022);
-      const subtleWear = organicNoise2D(rx, rz, 0.065);
+      const asphaltAlbedoTex = textures.asphaltPbr?.albedo ?? textures.roadAsphalt ?? null;
+      const asphaltNormalTex = textures.asphaltPbr?.normal ?? null;
+      const asphaltRoughTex = textures.asphaltPbr?.roughness ?? null;
+      const asphaltAoTex = textures.asphaltPbr?.ao ?? null;
 
-      // Subtle warm sand-dusting strictly along Baywalk curb edge (-X)
-      const coastalEdgeDust = smoothstep(float(-136), float(-141), rx).mul(subtleWear).mul(0.18);
+      const asphaltSample = asphaltAlbedoTex ? texture(asphaltAlbedoTex, roadUv).rgb : null;
+      const asphaltAo = asphaltAoTex ? texture(asphaltAoTex, roadUv).r : float(1.0);
+      const asphaltRoughSample = asphaltRoughTex ? texture(asphaltRoughTex, roadUv).r : float(0.84);
 
-      // Sharp, distinct rainwater puddle pools (multi-scale noise + tight smoothstep shoreline)
-      const puddleNoiseCoarse = organicNoise2D(rx.add(13.7), rz.sub(8.3), 0.125);
-      const puddleNoiseMed = organicNoise2D(rx.sub(6.1), rz.add(19.4), 0.29);
-      const puddleNoiseFine = organicNoise2D(rx.add(3.2), rz.sub(14.8), 0.64);
-      const puddleField = puddleNoiseCoarse.mul(0.56).add(puddleNoiseMed.mul(0.29)).add(puddleNoiseFine.mul(0.15));
+      const microGrain = fineMicroGrain(rx, rz).mul(0.018);
+      const macroWear = organicNoise2D(rx, rz, 0.058);
+      const tarPatchNoise = organicNoise2D(rx.add(21.4), rz.sub(12.8), 0.14);
+      const tarPatch = smoothstep(float(0.68), float(0.76), tarPatchNoise);
 
-      // At rain=0.25 (night_neon): sparse crisp reflective puddles (~25% coverage)
-      // At rain=0.92 (monsoon): distinct organic glassy pools (~42% coverage) framed by dark wet asphalt
-      const rainActive = smoothstep(float(0.04), float(0.22), uRain);
-      const puddleThresh = mix(float(0.64), float(0.545), uRain);
-      const puddleMask = smoothstep(puddleThresh, puddleThresh.add(0.034), puddleField).mul(rainActive);
+      // Subtle dry coastal grit right along Roxas Baywalk seawall curb (-X)
+      const coastalEdgeDust = smoothstep(float(-137), float(-141.5), rx).mul(macroWear).mul(0.14);
+
+      // Multi-octave organic rainwater puddles (crisp shore meniscus, mirror interior for SSR)
+      const puddleCoarse = organicNoise2D(rx.add(13.7), rz.sub(8.3), 0.115);
+      const puddleMed = organicNoise2D(rx.sub(6.1), rz.add(19.4), 0.28);
+      const puddleFine = organicNoise2D(rx.add(3.2), rz.sub(14.8), 0.62);
+      const puddleField = puddleCoarse.mul(0.56).add(puddleMed.mul(0.29)).add(puddleFine.mul(0.15));
+
+      const rainActive = smoothstep(float(0.04), float(0.2), uRain);
+      const puddleThresh = mix(float(0.625), float(0.52), uRain);
+      const puddleMask = smoothstep(puddleThresh, puddleThresh.add(0.032), puddleField).mul(rainActive);
       const puddleMeniscus = clamp(
-        smoothstep(puddleThresh.sub(0.042), puddleThresh.add(0.014), puddleField).sub(puddleMask),
+        smoothstep(puddleThresh.sub(0.045), puddleThresh.add(0.012), puddleField).sub(puddleMask),
         float(0),
         float(1),
       ).mul(rainActive);
 
-      // Fine high-frequency raindrop micro-ripples inside puddles (zero wide concentric bands)
-      const fineRippleA = sin(rx.mul(14.5).add(rz.mul(9.2)).sub(uTime.mul(10.5)))
-        .mul(cos(rz.mul(15.8).sub(rx.mul(8.7)).sub(uTime.mul(9.1))));
-      const fineRippleB = sin(rx.mul(24.3).sub(rz.mul(19.1)).add(uTime.mul(13.2)))
-        .mul(cos(rz.mul(22.7).add(rx.mul(16.4)).sub(uTime.mul(11.4))));
-      const puddleRipple = clamp(fineRippleA.mul(0.55).add(fineRippleB.mul(0.45)).mul(0.5).add(0.5), float(0), float(1))
+      // Animated high-frequency raindrop micro-ripples inside puddles
+      const ripA = sin(rx.mul(15.5).add(rz.mul(10.2)).sub(uTime.mul(11.0)))
+        .mul(cos(rz.mul(16.8).sub(rx.mul(9.7)).sub(uTime.mul(9.4))));
+      const ripB = sin(rx.mul(26.3).sub(rz.mul(21.1)).add(uTime.mul(14.2)))
+        .mul(cos(rz.mul(24.7).add(rx.mul(18.4)).sub(uTime.mul(12.0))));
+      const ripGradX = ripA.mul(0.6).add(ripB.mul(0.4));
+      const ripGradZ = cos(rx.mul(17.1).sub(rz.mul(13.4)).add(uTime.mul(10.5)))
+        .mul(sin(rz.mul(19.3).add(rx.mul(11.7)).sub(uTime.mul(12.2))));
+      const puddleRipple = clamp(ripGradX.mul(0.5).add(0.5), float(0), float(1))
         .mul(puddleMask)
         .mul(uRain);
 
-      // Darker slate-charcoal asphalt (#3A3E46 - #464B54), darkening richly when wet
-      const dryDark = color('#393d45');
-      const dryMid = color('#474c56');
-      const baseDry = mix(dryDark, dryMid, subtleWear.mul(0.75));
-      const texturedDry = asphaltSample ? mix(baseDry, asphaltSample.mul(1.22), float(0.48)) : baseDry;
-      const dryWithDust = mix(texturedDry, color('#b8aa94'), coastalEdgeDust.mul(float(1).sub(uRain)));
+      // Authentic dark weathered Metro Manila asphalt (#22262c - #2d323b)
+      const dryDark = color('#22262c');
+      const dryMid = color('#2d323b');
+      let baseDry = mix(dryDark, dryMid, macroWear.mul(0.75));
+      baseDry = mix(baseDry, color('#1b1f25'), tarPatch.mul(0.42));
+      const texturedDry = asphaltSample
+        ? mix(baseDry, asphaltSample.mul(0.88), float(0.62))
+        : baseDry;
+      const aoModDry = texturedDry.mul(mix(float(0.68), float(1.0), asphaltAo));
+      const dryWithDust = mix(aoModDry, color('#756e62'), coastalEdgeDust.mul(float(1).sub(uRain)));
 
-      // Rich dark wet damp asphalt & deeper storm-slate glassy puddle base
-      const dampWetColor = dryWithDust.mul(mix(float(1.0), float(0.5), clamp(uRain.mul(1.15), float(0), float(1))));
-      const meniscusDark = mix(dampWetColor, dampWetColor.mul(0.74), puddleMeniscus.mul(0.75));
-      const puddleBaseColor = mix(meniscusDark, color('#121a24'), puddleMask.mul(0.84));
+      // Wet dielectric darkening + deep reflective puddle basin
+      const dampWetColor = dryWithDust.mul(
+        mix(float(1.0), float(0.46), clamp(uRain.mul(1.15), float(0), float(1))),
+      );
+      const meniscusDark = mix(dampWetColor, dampWetColor.mul(0.72), puddleMeniscus.mul(0.8));
+      const puddleBaseColor = mix(meniscusDark, color('#0d1219'), puddleMask.mul(0.82));
       const roadAlbedoFinal = puddleBaseColor.add(
-        vec3(microGrain, microGrain, microGrain).mul(float(1).sub(puddleMask.mul(0.88))),
+        vec3(microGrain, microGrain, microGrain).mul(float(1).sub(puddleMask.mul(0.9))),
       );
 
-      // Live stylized environment node for road puddles (eliminates stale PMREM sunset rings in Monsoon!)
-      const cloudBreak = organicNoise2D(rx.mul(0.45).add(uTime.mul(0.15)), rz.mul(0.45), 0.085);
-      const clearRoadEnv = mix(color('#5b9ca4'), color('#d69870'), uSunset.mul(0.78));
-      const monsoonRoadEnv = mix(color('#2d4052'), color('#5b7386'), cloudBreak);
-      const dayStormEnv = mix(clearRoadEnv, monsoonRoadEnv, clamp(uRain.mul(1.1), float(0), float(1)));
-      const nightRoadEnv = mix(color('#182a45'), color('#d8a15d'), smoothstep(float(0.42), float(0.78), puddleNoiseMed).mul(0.68));
-      const roadEnvColor = mix(dayStormEnv, nightRoadEnv, uNight);
-      roadMat.envNode = roadEnvColor.mul(mix(float(0.32), float(0.72), puddleMask));
+      // World-space PBR normal mapping on asphalt, flattened to glassy mirror + ripples inside puddles
+      const asphaltMapN = asphaltNormalTex
+        ? texture(asphaltNormalTex, roadUv).rgb.mul(2.0).sub(1.0)
+        : vec3(0, 0, 1);
+      const bumpStrength = float(0.68).mul(float(1).sub(puddleMask.mul(0.96)));
+      const ripPerturb = float(0.022).mul(puddleMask).mul(uRain);
+      const roadWorldN = normalize(
+        vec3(
+          asphaltMapN.x.mul(bumpStrength).add(ripGradX.mul(ripPerturb)),
+          max(asphaltMapN.z, float(0.25)),
+          asphaltMapN.y.mul(bumpStrength).add(ripGradZ.mul(ripPerturb)),
+        ),
+      );
+      roadMat.normalNode = worldNormalToView(roadWorldN);
 
-      // Crisp glassy sky/city sheen strictly inside puddles
-      const roadHalf = normalize(sunDirN.add(viewDirW));
-      const roadSpecTight = pow(max(dot(worldN, roadHalf), float(0)), float(96));
-      const puddleFresnel = pow(float(1).sub(ndv), float(3.8));
-
-      const puddleReflectionEmissive = roadEnvColor
-        .mul(puddleFresnel.mul(0.42).add(0.06))
-        .add(uSunColor.mul(roadSpecTight.mul(0.55).mul(float(1).sub(uNight.mul(0.6)))))
-        .add(color('#c6deed').mul(puddleRipple.mul(0.032)))
-        .mul(puddleMask);
-
-      // Subtle warm golden-hour grazing sheen on dry road
-      const drySunSheen = uSunColor
-        .mul(pow(float(1).sub(ndv), float(5.0)).mul(0.055))
-        .mul(float(1).sub(uNight))
-        .mul(float(1).sub(uRain.mul(0.75)));
-
+      // Roughness: gritty dry aggregate (~0.84) -> gleaming slick wet film (~0.145) -> mirror puddles (~0.04 for live SSR!)
+      const dryRough = clamp(asphaltRoughSample.mul(0.95).add(microGrain.mul(1.2)), float(0.62), float(0.95));
+      const wetFactor = clamp(uRain.mul(1.18), float(0), float(1));
+      const dampRough = mix(dryRough, float(0.145), wetFactor);
       roadMat.colorNode = roadAlbedoFinal;
-      const dampRough = mix(float(0.84), float(0.38), clamp(uRain.mul(1.1), float(0), float(1)));
-      // Crisp glassy puddle roughness (0.12 + subtle raindrop shimmer)
       roadMat.roughnessNode = clamp(
-        mix(dampRough.add(microGrain.mul(1.5)), float(0.12).add(puddleRipple.mul(0.045)), puddleMask),
-        float(0.08),
-        float(0.92),
+        mix(dampRough, float(0.04).add(puddleRipple.mul(0.022)), puddleMask),
+        float(0.04),
+        float(0.95),
       );
       roadMat.metalnessNode = mix(
-        mix(float(0.04), float(0.14), uRain),
-        float(0.45),
+        mix(float(0.03), float(0.26), wetFactor),
+        float(0.52),
         puddleMask,
       );
-      roadMat.emissiveNode = drySunSheen.add(puddleReflectionEmissive);
+
+      // Wet-asphalt grazing Fresnel sky sheen + tight sun glint (amplifies Monsoon & Neon Night road gleam!)
+      const roadHalf = normalize(sunDirN.add(viewDirW));
+      const roadSpecTight = pow(max(dot(roadWorldN, roadHalf), float(0)), float(140));
+      const roadNdv = clamp(dot(roadWorldN, viewDirW), float(0), float(1));
+      const wetFresnel = pow(float(1).sub(roadNdv), float(4.2));
+      const wetSkyTint = mix(
+        mix(color('#5e768a'), color('#d49a6a'), uSunset.mul(0.65)),
+        color('#364d6e'),
+        uNight,
+      );
+      const wetFilmSheen = wetSkyTint
+        .mul(wetFresnel.mul(mix(float(0.22), float(0.46), puddleMask)).add(puddleMask.mul(0.045)))
+        .mul(wetFactor);
+
+      roadMat.emissiveNode = wetFilmSheen.add(
+        uSunColor
+          .mul(roadSpecTight.mul(0.7).mul(float(1).sub(uNight.mul(0.7))).mul(float(1).sub(uRain.mul(0.4))))
+          .add(color('#bfd6e8').mul(puddleRipple.mul(0.032)))
+          .mul(puddleMask),
+      );
 
       // -----------------------------------------------------------------------
-      // 2. Manila Bay Tropical Ocean (deep turquoise-teal absorption + subsurface scatter + crisp foam + tight sunset sparkles)
+      // 2. Realistic Deep Manila Bay Ocean (Marine Blue-Teal + Wave Normals + SSR + Glitter + Foam)
       // -----------------------------------------------------------------------
       const oceanMat = register(new MeshStandardNodeMaterial());
       const ox = positionWorld.x;
       const oz = positionWorld.z;
 
       // Damping near seawall (shoreX = -175) so waves gently lap without clipping promenade
-      const shoreGap = clamp(float(-175).sub(ox), float(0), float(260));
-      const shoreDamp = smoothstep(float(0.5), float(9.0), shoreGap);
+      const shoreGap = clamp(float(-175).sub(ox), float(0), float(280));
+      const shoreDamp = smoothstep(float(0.5), float(9.5), shoreGap);
 
-      // 4-octave directional tropical swells
-      const p1 = ox.mul(0.075).add(oz.mul(0.026)).add(uTime.mul(1.42));
-      const p2 = oz.mul(0.092).sub(ox.mul(0.034)).sub(uTime.mul(1.08));
-      const p3 = ox.mul(0.175).add(oz.mul(0.145)).add(uTime.mul(2.12));
-      const p4 = ox.mul(0.31).sub(oz.mul(0.26)).sub(uTime.mul(2.85));
+      // 4-octave Gerstner-inspired directional tropical swells
+      const p1 = ox.mul(0.072).add(oz.mul(0.028)).add(uTime.mul(1.38));
+      const p2 = oz.mul(0.096).sub(ox.mul(0.036)).sub(uTime.mul(1.06));
+      const p3 = ox.mul(0.185).add(oz.mul(0.142)).add(uTime.mul(2.15));
+      const p4 = ox.mul(0.32).sub(oz.mul(0.25)).sub(uTime.mul(2.8));
 
-      const w1 = sin(p1).mul(0.35);
-      const w2 = cos(p2).mul(0.25);
-      const w3 = sin(p3).mul(0.13);
-      const w4 = cos(p4).mul(0.065);
+      const w1 = sin(p1).mul(0.34);
+      const w2 = cos(p2).mul(0.24);
+      const w3 = sin(p3).mul(0.12);
+      const w4 = cos(p4).mul(0.06);
       const waveH = w1.add(w2).add(w3).add(w4).mul(shoreDamp);
 
       oceanMat.positionNode = positionLocal.add(vec3(0, waveH, 0));
 
-      // Analytical swell derivatives + high-frequency capillary shimmer ripples
-      const cap1 = ox.mul(0.88).add(oz.mul(0.64)).add(uTime.mul(3.5));
-      const cap2 = ox.mul(1.52).sub(oz.mul(1.22)).sub(uTime.mul(4.3));
-      const cap3 = ox.mul(2.85).add(oz.mul(2.4)).add(uTime.mul(5.6));
+      // Analytical swell derivatives + fine wind-driven capillary ripples
+      const cap1 = ox.mul(0.92).add(oz.mul(0.68)).add(uTime.mul(3.4));
+      const cap2 = ox.mul(1.64).sub(oz.mul(1.28)).sub(uTime.mul(4.2));
+      const cap3 = ox.mul(3.15).add(oz.mul(2.65)).add(uTime.mul(5.8));
 
       const dHx = cos(p1)
-        .mul(0.35 * 0.075)
-        .add(sin(p2).mul(0.25 * 0.034))
-        .add(cos(p3).mul(0.13 * 0.175))
-        .sub(sin(p4).mul(0.065 * 0.31))
-        .add(cos(cap1).mul(0.055))
-        .add(cos(cap2).mul(0.04))
-        .add(cos(cap3).mul(0.025));
+        .mul(0.34 * 0.072)
+        .add(sin(p2).mul(0.24 * 0.036))
+        .add(cos(p3).mul(0.12 * 0.185))
+        .sub(sin(p4).mul(0.06 * 0.32))
+        .add(cos(cap1).mul(0.048))
+        .add(cos(cap2).mul(0.034))
+        .add(cos(cap3).mul(0.02));
 
       const dHz = cos(p1)
-        .mul(0.35 * 0.026)
-        .sub(sin(p2).mul(0.25 * 0.092))
-        .add(cos(p3).mul(0.13 * 0.145))
-        .add(sin(p4).mul(0.065 * 0.26))
-        .add(sin(cap1).mul(0.05))
-        .sub(sin(cap2).mul(0.036))
-        .add(sin(cap3).mul(0.024));
+        .mul(0.34 * 0.028)
+        .sub(sin(p2).mul(0.24 * 0.096))
+        .add(cos(p3).mul(0.12 * 0.142))
+        .add(sin(p4).mul(0.06 * 0.25))
+        .add(sin(cap1).mul(0.045))
+        .sub(sin(cap2).mul(0.032))
+        .add(sin(cap3).mul(0.018));
 
-      const waveNormalW = normalize(vec3(dHx.mul(-2.8), float(1.0), dHz.mul(-2.8)));
+      const waveNormalW = normalize(vec3(dHx.mul(-2.4), float(1.0), dHz.mul(-2.4)));
+      oceanMat.normalNode = worldNormalToView(waveNormalW);
+
       const waterNdv = clamp(dot(waveNormalW, viewDirW), float(0), float(1));
-      const waterFresnel = pow(float(1).sub(waterNdv), float(4.8));
+      const waterFresnel = pow(float(1).sub(waterNdv), float(5.0));
 
-      // Deep tropical absorption gradient: luminous turquoise shallows (#1E8A8C) -> rich coastal teal (#156E78) -> deep bay (#0A3C52)
-      const shoreDist = clamp(shoreGap.div(74), float(0), float(1));
-      const shallowsTurquoise = color('#1e8a8c');
-      const midCoastalTeal = color('#156e78');
-      const deepBayTeal = color('#0a3c52');
-      const stormTeal = color('#123240');
+      // Physically dark tropical marine blue-teal absorption (authentic Manila Bay, zero bright cartoon cyan!)
+      const shoreDist = clamp(shoreGap.div(68), float(0), float(1));
+      const shallowsMarine = color('#114a54');
+      const midMarineBlue = color('#082d3f');
+      const deepBayNavy = color('#041827');
+      const stormNavy = color('#0a1b26');
 
-      let seaColor = mix(shallowsTurquoise, midCoastalTeal, smoothstep(float(0.0), float(0.34), shoreDist));
-      seaColor = mix(seaColor, deepBayTeal, smoothstep(float(0.24), float(0.95), shoreDist));
-      seaColor = mix(seaColor, stormTeal, uRain.mul(0.45));
+      let seaColor = mix(shallowsMarine, midMarineBlue, smoothstep(float(0.0), float(0.34), shoreDist));
+      seaColor = mix(seaColor, deepBayNavy, smoothstep(float(0.24), float(0.94), shoreDist));
+      seaColor = mix(seaColor, stormNavy, uRain.mul(0.55));
 
-      // Swell trough-vs-crest depth contrast
-      const crestFactor = smoothstep(float(-0.26), float(0.42), waveH);
-      const seaBody = mix(seaColor.mul(0.76), mix(seaColor, color('#2fb0aa'), float(0.38)), crestFactor);
+      const crestFactor = smoothstep(float(-0.24), float(0.4), waveH);
+      const seaBody = mix(seaColor.mul(0.75), mix(seaColor, color('#185e68'), float(0.34)), crestFactor);
 
-      // Custom live turquoise-teal environment radiance prevents bright sunset PMREM horizon from bleaching Manila Bay!
-      const oceanSkyEnv = mix(
-        mix(color('#1c7d86'), color('#3c788a'), uSunset.mul(0.55)),
-        color('#12263e'),
-        clamp(uNight.mul(0.82).add(uRain.mul(0.38)), float(0), float(1)),
-      );
-      oceanMat.envNode = mix(color('#0d4f5e'), oceanSkyEnv, waterFresnel.mul(0.55)).mul(
-        mix(float(0.38), float(0.18), uNight),
-      );
+      // Subtle subsurface green-teal scatter through sunlit wave crests
+      const subsurfaceScatter = color('#145861')
+        .mul(crestFactor.mul(0.65).add(float(1).sub(shoreDist).mul(0.35)))
+        .mul(float(0.12).mul(float(1).sub(uNight.mul(0.82))).mul(float(1).sub(uRain.mul(0.52))));
 
-      // Subsurface tropical turquoise-teal scatter depth (unmistakably rich coastal teal under sunset light & fog)
-      const subsurfaceTeal = mix(
-        color('#0c4f60'),
-        color('#2aa6a2'),
-        crestFactor.mul(0.72).add(float(1).sub(shoreDist).mul(0.28)),
-      );
-      const subsurfaceGlow = subsurfaceTeal.mul(
-        float(0.18).mul(float(1).sub(uNight.mul(0.74))).mul(float(1).sub(uRain.mul(0.45))),
-      );
-
-      // Tight sparkling golden-coral sunset specular path aligned toward uSunDir (pow 96 & 220)
-      const sunFlatDir = normalize(vec3(sunDirN.x, max(sunDirN.y, float(0.14)), sunDirN.z));
+      // Crisp photographic golden sun glitter path + cool silver moonlight shimmer
+      const sunFlatDir = normalize(vec3(sunDirN.x, max(sunDirN.y, float(0.12)), sunDirN.z));
       const halfSun = normalize(sunFlatDir.add(viewDirW));
       const ndh = max(dot(waveNormalW, halfSun), float(0));
-      const sparklePinpoints = pow(ndh, float(220)).mul(2.9);
-      const sunsetPathRibbon = pow(ndh, float(96)).mul(0.95);
-      const sunVis = float(1).sub(uRain.mul(0.75)).mul(float(1).sub(uNight.mul(0.8)));
-      const sunsetGold = mix(uSunColor, color('#ffc46b'), uSunset.mul(0.55));
-      const sunsetCoral = color('#f0825f');
-      const sunPathGlow = sunsetGold
-        .mul(sparklePinpoints)
-        .add(mix(sunsetGold, sunsetCoral, uSunset.mul(0.5)).mul(sunsetPathRibbon))
-        .mul(sunVis);
-      const moonPathGlow = color('#9cc4f0').mul(
-        pow(ndh, float(96)).mul(0.42).mul(uNight).mul(float(1).sub(uRain.mul(0.55))),
+      const sparklePinpoints = pow(ndh, float(280)).mul(3.8);
+      const sunPathRibbon = pow(ndh, float(84)).mul(0.88);
+      const sunVis = float(1).sub(uRain.mul(0.8)).mul(float(1).sub(uNight.mul(0.86)));
+      const sunGold = mix(uSunColor, color('#ffb962'), uSunset.mul(0.55));
+      const sunPathGlow = sunGold.mul(sparklePinpoints.add(sunPathRibbon)).mul(sunVis);
+      const moonPathGlow = color('#8bb2e0').mul(
+        pow(ndh, float(110)).mul(0.45).mul(uNight).mul(float(1).sub(uRain.mul(0.6))),
       );
 
-      // Crisp white breaking shoreline & pier piling foam crests hugging shoreX = -175
-      const shoreWarp = sin(oz.mul(0.14).add(uTime.mul(0.75)))
+      // Multi-band breaking shoreline & Sunset Pier piling foam crests
+      const shoreWarp = sin(oz.mul(0.14).add(uTime.mul(0.72)))
         .mul(1.6)
-        .add(cos(oz.mul(0.31).sub(uTime.mul(1.15))).mul(0.85));
+        .add(cos(oz.mul(0.31).sub(uTime.mul(1.12))).mul(0.85));
       const warpedGap = max(float(0), shoreGap.add(shoreWarp));
 
-      const surgeFoam = smoothstep(float(5.2), float(0.35), warpedGap).mul(
-        smoothstep(float(0.18), float(0.7), sin(oz.mul(0.38).add(uTime.mul(2.4))).mul(0.5).add(0.5)),
+      const surgeFoam = smoothstep(float(4.8), float(0.32), warpedGap).mul(
+        smoothstep(float(0.18), float(0.72), sin(oz.mul(0.4).add(uTime.mul(2.3))).mul(0.5).add(0.5)),
       );
-      const crestPhase = warpedGap.mul(0.5).add(uTime.mul(2.25));
-      const ribbon1 = smoothstep(float(0.68), float(0.93), sin(crestPhase).mul(0.5).add(0.5));
-      const ribbon2 = smoothstep(float(0.74), float(0.96), cos(crestPhase.mul(1.62).sub(0.8)).mul(0.5).add(0.5));
-      const foamLace = organicNoise2D(ox.sub(uTime.mul(1.0)), oz, 0.45);
-      const breakerZone = smoothstep(float(28.0), float(2.5), warpedGap);
+      const crestPhase = warpedGap.mul(0.52).add(uTime.mul(2.2));
+      const ribbon1 = smoothstep(float(0.7), float(0.94), sin(crestPhase).mul(0.5).add(0.5));
+      const ribbon2 = smoothstep(float(0.76), float(0.96), cos(crestPhase.mul(1.62).sub(0.8)).mul(0.5).add(0.5));
+      const foamLace = organicNoise2D(ox.sub(uTime.mul(1.0)), oz, 0.48);
+      const breakerZone = smoothstep(float(26.0), float(2.2), warpedGap);
       const breakerFoam = ribbon1
-        .mul(0.92)
-        .add(ribbon2.mul(0.62))
+        .mul(0.9)
+        .add(ribbon2.mul(0.58))
         .mul(breakerZone)
-        .mul(smoothstep(float(0.32), float(0.68), foamLace));
+        .mul(smoothstep(float(0.34), float(0.7), foamLace));
 
-      // Crisp white foam collar around Sunset Pier pilings (x in [-242, -174], z in [-16, 16])
+      // Foam collar hugging Sunset Pier pilings (x in [-242, -174], z in [-16, 16])
       const pierDx = max(max(float(-242).sub(ox), float(0)), ox.sub(float(-174)));
       const pierDz = max(max(float(-16).sub(oz), float(0)), oz.sub(float(16)));
       const pierDist = pierDx.add(pierDz);
-      const pierFoam = smoothstep(float(5.5), float(0.45), pierDist).mul(
-        smoothstep(float(0.25), float(0.72), sin(ox.mul(0.48).add(oz.mul(0.42)).add(uTime.mul(2.6))).mul(0.5).add(0.5)),
+      const pierFoam = smoothstep(float(5.0), float(0.42), pierDist).mul(
+        smoothstep(float(0.28), float(0.74), sin(ox.mul(0.5).add(oz.mul(0.44)).add(uTime.mul(2.5))).mul(0.5).add(0.5)),
       );
 
       const totalFoam = clamp(
-        surgeFoam.mul(0.96).add(breakerFoam.mul(0.92)).add(pierFoam.mul(0.76)),
+        surgeFoam.mul(0.94).add(breakerFoam.mul(0.88)).add(pierFoam.mul(0.72)),
         float(0),
         float(1),
       );
-      const foamColor = mix(color('#fbf9f4'), color('#fff2e0'), uSunset.mul(0.2));
+      const foamColor = mix(
+        mix(color('#dde6eb'), color('#f0dec9'), uSunset.mul(0.28)),
+        color('#637382'),
+        clamp(uNight.mul(0.65).add(uRain.mul(0.25)), float(0), float(1)),
+      );
 
-      oceanMat.colorNode = mix(seaBody, foamColor, totalFoam.mul(0.95));
-      oceanMat.roughnessNode = mix(float(0.38), float(0.76), totalFoam);
-      // Pure dielectric water keeps deep turquoise-teal rich
-      oceanMat.metalnessNode = mix(float(0.05), float(0.02), totalFoam);
-      oceanMat.emissiveNode = subsurfaceGlow
+      oceanMat.colorNode = mix(seaBody, foamColor, totalFoam.mul(0.92));
+      // Low roughness (~0.085) enables sharp live PMREM sky Fresnel + live SSR reflections!
+      oceanMat.roughnessNode = mix(
+        mix(float(0.085), float(0.14), waterFresnel),
+        float(0.8),
+        totalFoam,
+      );
+      oceanMat.metalnessNode = mix(float(0.08), float(0.02), totalFoam);
+      oceanMat.emissiveNode = subsurfaceScatter
         .add(sunPathGlow)
         .add(moonPathGlow)
-        .mul(float(1).sub(totalFoam.mul(0.78)))
-        .add(foamColor.mul(totalFoam.mul(0.18).mul(float(1).sub(uNight.mul(0.72)))));
+        .mul(float(1).sub(totalFoam.mul(0.82)))
+        .add(foamColor.mul(totalFoam.mul(0.08).mul(float(1).sub(uNight.mul(0.7)))));
 
       // -----------------------------------------------------------------------
-      // 3. CBD Glass Towers (reflective curtain-wall glazing + warm/cool lit interiors)
+      // 3. CBD Glass Skyscrapers — Real TSL 3D Interior Box-Projection Parallax!
       // -----------------------------------------------------------------------
       const cbdConfigs = [
-        { base: '#3d7484', warmTint: '#ffd38c', coolTint: '#8fe3ff', seed: 1.7 },
-        { base: '#345e7b', warmTint: '#ffca7a', coolTint: '#7dd3fc', seed: 3.1 },
-        { base: '#497d82', warmTint: '#ffe0a3', coolTint: '#99f6e4', seed: 5.3 },
-        { base: '#4a6e7e', warmTint: '#ffb978', coolTint: '#a5d8ff', seed: 7.9 },
+        { base: '#1e3444', warmTint: '#ffd08a', coolTint: '#b4e4ff', seed: 1.7, roomW: 4.6, roomH: 3.6 },
+        { base: '#1a2c3d', warmTint: '#ffc675', coolTint: '#a6dcff', seed: 3.1, roomW: 4.2, roomH: 3.5 },
+        { base: '#213842', warmTint: '#ffda99', coolTint: '#bceee8', seed: 5.3, roomW: 5.0, roomH: 3.8 },
+        { base: '#253340', warmTint: '#ffbd73', coolTint: '#c2def5', seed: 7.9, roomW: 4.4, roomH: 3.6 },
       ];
+
+      const cbdGlassAlbedoTex = textures.cbdGlassPbr?.albedo ?? textures.cbdGlass ?? null;
+      const cbdGlassNormalTex = textures.cbdGlassPbr?.normal ?? null;
+      const cbdGlassRoughTex = textures.cbdGlassPbr?.roughness ?? null;
+      const roomAtlasTex = textures.cbdRoomAtlas ?? null;
+      const legacyEmissiveTex = textures.cbdGlassEmissive ?? null;
 
       const cbdTowerMaterials = cbdConfigs.map((cfg) => {
         const mat = register(new MeshStandardNodeMaterial());
         const glassBase = color(cfg.base);
-        const texSample = textures.cbdGlass ? texture(textures.cbdGlass) : null;
-        const emSample = textures.cbdGlassEmissive ? texture(textures.cbdGlassEmissive) : null;
 
-        const heightGrad = clamp(positionWorld.y.div(78), float(0), float(1));
-        const facadeBase = mix(glassBase.mul(0.86), mix(glassBase, color('#75aeb8'), float(0.32)), heightGrad);
-        const curtainAlbedo = texSample ? texSample.rgb.mul(facadeBase).mul(1.62) : facadeBase;
+        // Distinguish architectural roof tops from vertical curtain-wall facades
+        const isRoof = smoothstep(float(0.65), float(0.85), abs(worldN.y));
 
-        const glassSunRefl = uSunColor.mul(
-          sunFacing.mul(baseFresnel.mul(0.55).add(0.1)).mul(uSunset.mul(0.75).add(0.25)),
+        // Orthonormal world-space facade tangent basis (T = horizontal along wall, B = +Y up)
+        const safeWallN = normalize(vec3(worldN.x, float(0), worldN.z).add(vec3(0.0001, 0, 0)));
+        const wallT = normalize(cross(vec3(0, 1, 0), safeWallN));
+        const wallU = dot(positionWorld, wallT).div(cfg.roomW);
+        const wallV = positionWorld.y.div(cfg.roomH);
+        const cellIdX = floor(wallU);
+        const cellIdY = floor(wallV);
+        const cellU = fract(wallU);
+        const cellV = fract(wallV);
+
+        // Architectural aluminum curtain-wall mullions & horizontal floor slab spandrels
+        const isSpandrel = max(
+          float(1).sub(smoothstep(float(0.11), float(0.145), cellV)),
+          smoothstep(float(0.935), float(0.965), cellV),
         );
-        const glassCoolRim = coolTealRim.mul(coolFacing.mul(baseFresnel.mul(0.24)));
-
-        const floorHash = sin(positionWorld.y.mul(0.45).add(positionWorld.x.mul(0.19)).add(cfg.seed))
-          .mul(cos(positionWorld.z.mul(0.23).add(positionWorld.y.mul(0.31))))
-          .mul(0.5)
-          .add(0.5);
-        const interiorTint = mix(
-          color(cfg.coolTint),
-          color(cfg.warmTint),
-          smoothstep(float(0.28), float(0.72), floorHash),
+        const isVertMullion = max(
+          float(1).sub(smoothstep(float(0.032), float(0.052), cellU)),
+          smoothstep(float(0.948), float(0.968), cellU),
         );
-        const windowIntensity = float(0.12).add(uSunset.mul(0.26)).add(uNight.mul(1.6)).add(uRain.mul(0.28));
-        const windowGlow = emSample
-          ? emSample.rgb.mul(interiorTint).mul(windowIntensity)
-          : interiorTint.mul(float(0.12).mul(windowIntensity));
+        const isSubMullion = float(1).sub(smoothstep(float(0.012), float(0.022), abs(cellU.sub(0.5))));
+        const mullionMask = clamp(max(max(isSpandrel, isVertMullion), isSubMullion.mul(0.75)), float(0), float(1));
 
-        mat.colorNode = mix(curtainAlbedo, color('#bddde3'), baseFresnel.mul(0.2));
-        mat.roughnessNode = clamp(
-          mix(float(0.2), float(0.06), baseFresnel).sub(uRain.mul(0.05)),
+        // True 3D Interior Box Projection (ray from camera into room cell [0,1]x[0,1]x[0,depth])
+        const rayW = normalize(positionWorld.sub(cameraPosition));
+        const rxRoom = dot(rayW, wallT);
+        const ryRoom = rayW.y;
+        const rzRoom = max(dot(rayW, safeWallN.negate()), float(0.08));
+
+        const safeRx = select(abs(rxRoom).greaterThan(float(0.001)), rxRoom, float(0.001));
+        const safeRy = select(abs(ryRoom).greaterThan(float(0.001)), ryRoom, float(0.001));
+        const uWall = select(rxRoom.greaterThan(float(0)), float(1.0), float(0.0));
+        const vWall = select(ryRoom.greaterThan(float(0)), float(1.0), float(0.0));
+
+        const roomDepth = float(0.72);
+        const tSide = max(uWall.sub(cellU).div(safeRx), float(0.0));
+        const tVert = max(vWall.sub(cellV).div(safeRy), float(0.0));
+        const tBack = roomDepth.div(rzRoom);
+        const tHit = min(tBack, min(tSide, tVert));
+
+        const hitU = clamp(cellU.add(rxRoom.mul(tHit)), float(0.0), float(1.0));
+        const hitV = clamp(cellV.add(ryRoom.mul(tHit)), float(0.0), float(1.0));
+        const hitZ = clamp(rzRoom.mul(tHit).div(roomDepth), float(0.0), float(1.0));
+
+        // Continuous perspective projection from 3D box hit point into 4x4 room atlas tile
+        const depthScale = mix(float(0.96), float(0.62), hitZ);
+        const localTileU = hitU.sub(0.5).mul(depthScale).add(0.5);
+        const localTileV = hitV.sub(0.5).mul(depthScale).add(0.5);
+
+        // Deterministic per-room tile selection & office occupancy/color temperature
+        const h1 = fract(sin(cellIdX.mul(127.1).add(cellIdY.mul(311.7)).add(cfg.seed)).mul(43758.5453));
+        const h2 = fract(sin(cellIdX.mul(269.5).add(cellIdY.mul(183.3)).add(cfg.seed * 1.7)).mul(28461.7321));
+        const h3 = fract(sin(cellIdX.mul(41.7).add(cellIdY.mul(97.3)).add(cfg.seed * 2.3)).mul(19341.17));
+
+        const tileX = floor(h1.mul(4.0));
+        const tileY = floor(h2.mul(4.0));
+        const atlasUV = vec2(tileX.add(localTileU), tileY.add(localTileV)).mul(0.25);
+
+        // Room interior color from 4x4 cbdRoomAtlas (or procedural 3D room fallback if atlas absent)
+        const proceduralRoomWall = mix(
+          color('#2a313b'),
+          mix(color('#d4c5ab'), color('#b5c8d8'), h2),
+          smoothstep(float(0.2), float(0.85), hitV),
+        );
+        const roomSample = roomAtlasTex
+          ? texture(roomAtlasTex, atlasUV).rgb
+          : legacyEmissiveTex
+            ? texture(legacyEmissiveTex, vec2(localTileU, localTileV)).rgb.add(proceduralRoomWall.mul(0.35))
+            : proceduralRoomWall;
+
+        // Subtle ceiling troffer strip glow + interior depth falloff
+        const ceilingHit = smoothstep(float(0.94), float(0.995), hitV).mul(
+          smoothstep(float(0.18), float(0.35), hitU).mul(smoothstep(float(0.82), float(0.65), hitU)),
+        );
+        const depthShade = mix(float(1.0), float(0.52), hitZ);
+        const roomColorTemp = mix(color(cfg.coolTint), color(cfg.warmTint), smoothstep(float(0.22), float(0.78), h2));
+
+        // Occupancy: ~35% rooms subtly lit in daylight/sunset, rising to ~74% vibrant lit offices at night!
+        const litThreshold = mix(float(0.62), float(0.26), clamp(uNight.add(uSunset.mul(0.38)).add(uRain.mul(0.2)), float(0), float(1)));
+        const roomLitMask = smoothstep(litThreshold.sub(0.06), litThreshold.add(0.06), h3);
+        const roomBrightness = mix(float(0.14), float(0.42), uSunset)
+          .add(uNight.mul(1.85))
+          .add(uRain.mul(0.32));
+
+        const interiorLitColor = roomSample
+          .mul(roomColorTemp)
+          .mul(depthShade)
+          .add(roomColorTemp.mul(ceilingHit.mul(0.65)))
+          .mul(roomLitMask.mul(roomBrightness).add(float(0.08).mul(float(1).sub(uNight.mul(0.5)))));
+
+        // Exterior smoked curtain-wall glass + PBR glass texture detail
+        const facadeSample = cbdGlassAlbedoTex ? texture(cbdGlassAlbedoTex).rgb : null;
+        const heightGrad = clamp(positionWorld.y.div(85), float(0), float(1));
+        const tintedGlass = mix(glassBase.mul(0.82), mix(glassBase, color('#3e6578'), float(0.38)), heightGrad);
+        const exteriorGlassCol = facadeSample
+          ? mix(tintedGlass, facadeSample.mul(tintedGlass).mul(1.55), float(0.45))
+          : tintedGlass;
+
+        // Glass Fresnel transmission: looking straight in reveals 3D rooms, grazing angles reflect sky & city
+        const glassFresnel = pow(float(1).sub(ndv), float(3.8));
+        const glassTransmission = float(1).sub(glassFresnel.mul(0.76)).mul(float(1).sub(mullionMask));
+        const mullionCol = color('#19202a');
+        const roofCol = color('#343942');
+
+        const facadeAlbedo = mix(
+          mix(exteriorGlassCol, interiorLitColor.mul(0.45).add(exteriorGlassCol.mul(0.55)), glassTransmission.mul(0.55)),
+          mullionCol,
+          mullionMask,
+        );
+        mat.colorNode = mix(facadeAlbedo, roofCol, isRoof);
+
+        // PBR Roughness: mirror-smooth smoked glass (~0.06 -> live SSR & PMREM sky!), brushed aluminum mullions (~0.36), gravel roof (~0.88)
+        const texGlassRough = cbdGlassRoughTex ? texture(cbdGlassRoughTex).r : float(0.08);
+        const glassPaneRough = clamp(
+          mix(texGlassRough.mul(0.65).add(0.04), float(0.045), glassFresnel).sub(uRain.mul(0.025)),
           float(0.04),
-          float(0.35),
+          float(0.22),
         );
-        mat.metalnessNode = mix(float(0.76), float(0.92), baseFresnel);
-        mat.emissiveNode = windowGlow.add(glassSunRefl.mul(0.28)).add(glassCoolRim.mul(0.18));
+        const facadeRough = mix(glassPaneRough, float(0.36), mullionMask);
+        mat.roughnessNode = mix(facadeRough, float(0.88), isRoof);
+
+        const facadeMetal = mix(mix(float(0.62), float(0.88), glassFresnel), float(0.82), mullionMask);
+        mat.metalnessNode = mix(facadeMetal, float(0.05), isRoof);
+
+        if (cbdGlassNormalTex) {
+          mat.normalNode = normalMap(texture(cbdGlassNormalTex), vec2(0.35, 0.35));
+        }
+
+        // Emissive: 3D parallax illuminated offices shining through glass (zero glow on mullions/roofs!)
+        // Plus subtle warm sunset specular catch on sun-facing glass edges
+        const glassSunCatch = uSunColor
+          .mul(sunFacing.mul(glassFresnel.mul(0.32)).mul(uSunset.mul(0.75).add(0.15)))
+          .mul(float(1).sub(uNight.mul(0.9)))
+          .mul(float(1).sub(uRain.mul(0.65)));
+
+        mat.emissiveNode = interiorLitColor
+          .mul(glassTransmission)
+          .add(glassSunCatch.mul(float(1).sub(mullionMask)))
+          .mul(float(1).sub(isRoof));
+
         return mat;
       });
 
       // -----------------------------------------------------------------------
-      // 4. Old Town Painted Stucco / Limestone Plaster (TSL)
+      // 4. Intramuros & Poblacion Weathered Adobe / Limestone Plaster (PBR + TSL)
       // -----------------------------------------------------------------------
       const oldTownWallMaterial = register(new MeshStandardNodeMaterial());
+      const oldTownAlbedoTex = textures.oldTownPbr?.albedo ?? textures.oldTownWall ?? null;
+      const oldTownNormalTex = textures.oldTownPbr?.normal ?? null;
+      const oldTownRoughTex = textures.oldTownPbr?.roughness ?? null;
+      const oldTownAoTex = textures.oldTownPbr?.ao ?? null;
+
       const stuccoNoise = organicNoise2D(
         positionWorld.x.add(positionWorld.y.mul(0.6)),
         positionWorld.z.sub(positionWorld.y.mul(0.4)),
-        0.22,
+        0.24,
       );
-      const stuccoMicro = fineMicroGrain(positionWorld.x.add(positionWorld.z), positionWorld.y).mul(0.02);
-      const groundWeather = smoothstep(float(2.2), float(0.0), positionWorld.y);
+      const stuccoMicro = fineMicroGrain(positionWorld.x.add(positionWorld.z), positionWorld.y).mul(0.018);
+      // Tropical humidity streaks & subtle moss/grime near sidewalk level
+      const baseDampMoss = smoothstep(float(2.1), float(0.0), positionWorld.y);
+      const streakNoise = organicNoise2D(positionWorld.x.add(positionWorld.z), positionWorld.y.mul(0.18), 0.72);
+      const rainStreaks = smoothstep(float(0.52), float(0.84), streakNoise).mul(0.22);
 
-      const creamPlaster = color('#e8decb');
-      const warmOchrePlaster = color('#dcbf9e');
-      const coralBlush = color('#e09d86');
-      let plasterTint = mix(warmOchrePlaster, creamPlaster, stuccoNoise);
-      plasterTint = mix(plasterTint, coralBlush, smoothstep(float(0.58), float(0.86), stuccoNoise).mul(0.16));
-      plasterTint = mix(plasterTint, color('#91826e'), groundWeather.mul(0.26));
-      plasterTint = mix(plasterTint, plasterTint.mul(0.74), uRain.mul(0.34));
+      // Authentic weathered Intramuros adobe/limestone plaster (zero bright pastel pink/cream!)
+      const weatheredLimestone = color('#c4b7a1');
+      const agedOchre = color('#a8977e');
+      let plasterTint = mix(agedOchre, weatheredLimestone, stuccoNoise);
+      plasterTint = mix(plasterTint, color('#5c5d4c'), baseDampMoss.mul(0.38));
+      plasterTint = mix(plasterTint, plasterTint.mul(0.78), rainStreaks);
+      plasterTint = mix(plasterTint, plasterTint.mul(0.66), uRain.mul(0.42));
 
-      const wallTex = textures.oldTownWall ? texture(textures.oldTownWall) : null;
-      const wallColBase = wallTex ? wallTex.rgb.mul(plasterTint).mul(1.12) : plasterTint;
-      oldTownWallMaterial.colorNode = wallColBase.add(vec3(stuccoMicro, stuccoMicro, stuccoMicro));
-      oldTownWallMaterial.roughnessNode = mix(float(0.85), float(0.46), uRain.mul(0.6));
-      oldTownWallMaterial.metalnessNode = float(0.03);
-      oldTownWallMaterial.emissiveNode = uSunColor
-        .mul(sunFacing.mul(baseFresnel.mul(0.08).add(0.015)).mul(float(1).sub(uNight.mul(0.85))))
-        .add(coolTealRim.mul(coolFacing.mul(baseFresnel.mul(0.075).add(0.015))))
-        .add(warmGoldTint.mul(uNight.mul(0.04)));
+      const wallTex = oldTownAlbedoTex ? texture(oldTownAlbedoTex).rgb : null;
+      const wallAo = oldTownAoTex ? texture(oldTownAoTex).r : float(1.0);
+      const wallRoughMap = oldTownRoughTex ? texture(oldTownRoughTex).r : float(0.86);
+
+      const wallColBase = wallTex ? wallTex.mul(plasterTint).mul(1.06) : plasterTint;
+      oldTownWallMaterial.colorNode = wallColBase
+        .mul(mix(float(0.72), float(1.0), wallAo))
+        .add(vec3(stuccoMicro, stuccoMicro, stuccoMicro));
+      oldTownWallMaterial.roughnessNode = clamp(
+        mix(wallRoughMap, float(0.38), uRain.mul(0.65).add(baseDampMoss.mul(0.2))),
+        float(0.28),
+        float(0.96),
+      );
+      oldTownWallMaterial.metalnessNode = float(0.02);
+      if (oldTownNormalTex) {
+        oldTownWallMaterial.normalNode = normalMap(texture(oldTownNormalTex), vec2(0.75, 0.75));
+      }
 
       // -----------------------------------------------------------------------
-      // 5. Heritage Coastal Seawall (Sharp Coral-Stone Ashlar Masonry)
+      // 5. Heritage Coastal Seawall (Weathered Concrete / Coral-Stone Masonry)
       // -----------------------------------------------------------------------
       const seawallMaterial = register(new MeshStandardNodeMaterial());
-      const stoneNoise = organicNoise2D(positionWorld.x.add(positionWorld.z), positionWorld.y.mul(1.4), 0.32);
-      // Sharp mortar seams centered at sin == 0 (maximum slope -> crisp narrow stone joints!)
-      const ashlarH = float(1).sub(smoothstep(float(0.0), float(0.075), abs(sin(positionWorld.y.mul(4.8)))));
+      const concAlbedoTex = textures.concretePbr?.albedo ?? null;
+      const concNormalTex = textures.concretePbr?.normal ?? null;
+      const concRoughTex = textures.concretePbr?.roughness ?? null;
+      const concAoTex = textures.concretePbr?.ao ?? null;
+
+      const stoneNoise = organicNoise2D(positionWorld.x.add(positionWorld.z), positionWorld.y.mul(1.4), 0.34);
+      const ashlarH = float(1).sub(smoothstep(float(0.0), float(0.07), abs(sin(positionWorld.y.mul(4.8)))));
       const ashlarV = float(1).sub(
         smoothstep(
           float(0.0),
@@ -446,105 +625,142 @@ export function createMaterialRegistry(
         ),
       );
       const ashlarSeam = max(ashlarH, ashlarV.mul(0.75));
-      const sprayDamp = smoothstep(float(0.68), float(0.0), positionWorld.y);
-      const stoneGrain = fineMicroGrain(positionWorld.z, positionWorld.y).mul(0.025);
+      const tidalSprayDamp = smoothstep(float(0.9), float(0.0), positionWorld.y);
+      const stoneGrain = fineMicroGrain(positionWorld.z, positionWorld.y).mul(0.022);
 
-      let seawallCol = mix(color('#b5a690'), color('#cbbda7'), stoneNoise);
-      seawallCol = mix(seawallCol, color('#7a6f60'), ashlarSeam.mul(0.42));
-      seawallCol = mix(seawallCol, color('#686357'), sprayDamp.mul(0.38));
-      seawallCol = mix(seawallCol, seawallCol.mul(0.72), uRain.mul(0.4));
+      let seawallCol = mix(color('#706b62'), color('#8c857a'), stoneNoise);
+      if (concAlbedoTex) {
+        const swUv = vec2(positionWorld.z, positionWorld.y).mul(0.22);
+        seawallCol = mix(seawallCol, texture(concAlbedoTex, swUv).rgb.mul(0.88), float(0.55));
+      }
+      seawallCol = mix(seawallCol, color('#46423b'), ashlarSeam.mul(0.48));
+      seawallCol = mix(seawallCol, color('#3b4036'), tidalSprayDamp.mul(0.52));
+      seawallCol = mix(seawallCol, seawallCol.mul(0.64), uRain.mul(0.46));
 
       seawallMaterial.colorNode = seawallCol.add(vec3(stoneGrain, stoneGrain, stoneGrain));
-      seawallMaterial.roughnessNode = mix(
-        float(0.86),
-        float(0.34),
-        clamp(uRain.mul(0.7).add(sprayDamp.mul(0.4)), float(0), float(1)),
+      seawallMaterial.roughnessNode = clamp(
+        mix(
+          float(0.88),
+          float(0.26),
+          clamp(uRain.mul(0.75).add(tidalSprayDamp.mul(0.55)), float(0), float(1)),
+        ),
+        float(0.2),
+        float(0.95),
       );
-      seawallMaterial.metalnessNode = mix(float(0.04), float(0.16), uRain);
-      seawallMaterial.emissiveNode = coolTealRim.mul(coolFacing.mul(baseFresnel.mul(0.05)));
+      seawallMaterial.metalnessNode = mix(float(0.03), float(0.14), uRain);
+      if (concNormalTex) {
+        seawallMaterial.normalNode = normalMap(texture(concNormalTex), vec2(0.7, 0.7));
+      }
 
       // -----------------------------------------------------------------------
-      // 6. Roxas Baywalk Warm Sandstone-Cream Promenade (sharp fine paver lines, zero glare)
+      // 6. Roxas Baywalk Weathered Concrete & Sandstone Promenade (PBR + Wet SSR Puddles)
       // -----------------------------------------------------------------------
       const promenadeMaterial = register(new MeshStandardNodeMaterial());
       const px = positionWorld.x;
       const pz = positionWorld.z;
+      const promUv = vec2(px, pz).mul(0.2);
 
-      // Crisp 1.4m sandstone pavers with razor-sharp narrow mortar lines (sin == 0 crossings)
-      const paverScale = 2.24; // PI / 2.24 ~= 1.40m paver grid
+      const paverScale = 2.24; // ~1.40m expansion slab grid
       const rowIdx = floor(pz.mul(paverScale / Math.PI));
       const staggeredX = px.add(rowIdx.mul(0.7));
-      const jointX = float(1).sub(smoothstep(float(0.0), float(0.048), abs(sin(staggeredX.mul(paverScale)))));
-      const jointZ = float(1).sub(smoothstep(float(0.0), float(0.048), abs(sin(pz.mul(paverScale)))));
+      const jointX = float(1).sub(smoothstep(float(0.0), float(0.044), abs(sin(staggeredX.mul(paverScale)))));
+      const jointZ = float(1).sub(smoothstep(float(0.0), float(0.044), abs(sin(pz.mul(paverScale)))));
       const paverJoint = max(jointX, jointZ);
 
-      // Per-paver subtle travertine tonal variation + crisp micro-stone grain
       const cellX = floor(staggeredX.mul(paverScale / Math.PI));
-      const cellZ = rowIdx;
-      const tileTone = sin(cellX.mul(12.9898).add(cellZ.mul(78.233))).mul(0.5).add(0.5);
-      const stoneMicro = fineMicroGrain(px, pz).mul(0.018);
+      const tileTone = sin(cellX.mul(12.9898).add(rowIdx.mul(78.233))).mul(0.5).add(0.5);
+      const stoneMicro = fineMicroGrain(px, pz).mul(0.016);
+      const promWear = organicNoise2D(px, pz, 0.09);
 
-      // Subtle rain puddles on the promenade during monsoon
       const promPuddleNoise = organicNoise2D(px.add(9.4), pz.sub(5.2), 0.16);
-      const promPuddle = smoothstep(float(0.58), float(0.63), promPuddleNoise).mul(
-        smoothstep(float(0.15), float(0.45), uRain),
+      const promPuddle = smoothstep(float(0.57), float(0.62), promPuddleNoise).mul(
+        smoothstep(float(0.12), float(0.42), uRain),
       );
 
-      // Warm sandstone cream (#DED3BE target in sunlight -> #c9bda6 to #d9cdb7 base for ACES 1.22)
-      let promCol = mix(color('#c6b9a3'), color('#d8ccb6'), tileTone.mul(0.72).add(0.14));
-      promCol = mix(promCol, color('#968875'), paverJoint.mul(0.44));
-      promCol = mix(promCol, promCol.mul(0.68), uRain.mul(0.45));
-      promCol = mix(promCol, color('#63686f'), promPuddle.mul(0.42));
+      // Authentic sun-baked weathered Metro Manila concrete/sandstone slabs (zero bright pastel!)
+      const promBaseCol = mix(
+        color('#8e8679'),
+        color('#a89f90'),
+        tileTone.mul(0.65).add(promWear.mul(0.25)),
+      );
+      const promTexCol = concAlbedoTex
+        ? mix(promBaseCol, texture(concAlbedoTex, promUv).rgb.mul(0.92), float(0.58))
+        : promBaseCol;
+      const promAoCol = concAoTex
+        ? promTexCol.mul(mix(float(0.72), float(1.0), texture(concAoTex, promUv).r))
+        : promTexCol;
+      let promCol = mix(promAoCol, color('#5d574d'), paverJoint.mul(0.48));
+      promCol = mix(promCol, promCol.mul(0.62), uRain.mul(0.48));
+      promCol = mix(promCol, color('#303842'), promPuddle.mul(0.5));
 
       promenadeMaterial.colorNode = promCol.add(vec3(stoneMicro, stoneMicro, stoneMicro));
+
+      const concRoughVal = concRoughTex ? texture(concRoughTex, promUv).r : float(0.82);
       promenadeMaterial.roughnessNode = clamp(
         mix(
-          mix(float(0.78).add(paverJoint.mul(0.12)), float(0.36), uRain.mul(0.75)),
-          float(0.05),
+          mix(concRoughVal.add(paverJoint.mul(0.1)), float(0.32), uRain.mul(0.75)),
+          float(0.045),
           promPuddle,
         ),
         float(0.04),
-        float(0.92),
+        float(0.94),
       );
-      promenadeMaterial.metalnessNode = mix(mix(float(0.03), float(0.14), uRain), float(0.72), promPuddle);
-      promenadeMaterial.emissiveNode = color('#8bb3bc')
-        .mul(promPuddle.mul(pow(float(1).sub(ndv), float(4.0)).mul(0.24)));
+      promenadeMaterial.metalnessNode = mix(
+        mix(float(0.02), float(0.12), uRain),
+        float(0.38),
+        promPuddle,
+      );
+
+      if (concNormalTex) {
+        const concN = texture(concNormalTex, promUv).rgb.mul(2.0).sub(1.0);
+        const concStrength = float(0.55).mul(float(1).sub(promPuddle.mul(0.95)));
+        const promWorldN = normalize(
+          vec3(concN.x.mul(concStrength), max(concN.z, float(0.25)), concN.y.mul(concStrength)),
+        );
+        promenadeMaterial.normalNode = worldNormalToView(promWorldN);
+      }
 
       // -----------------------------------------------------------------------
-      // 7. Urban Ground Landmass (Sunlit Olive #545946 + Warm Limestone Earth)
+      // 7. Urban Ground Landmass (Authentic Tropical Soil / Olive Grass / Concrete Base)
       // -----------------------------------------------------------------------
       const groundMaterial = register(new MeshStandardNodeMaterial());
-      const turfPatch = organicNoise2D(positionWorld.x, positionWorld.z, 0.05);
-      const turfGrain = fineMicroGrain(positionWorld.x, positionWorld.z).mul(0.022);
-      const baySandBlend = smoothstep(float(-112), float(-156), positionWorld.x);
+      const gx = positionWorld.x;
+      const gz = positionWorld.z;
+      const turfPatch = organicNoise2D(gx, gz, 0.055);
+      const turfFine = organicNoise2D(gx.add(4.1), gz.sub(9.3), 0.24);
+      const turfGrain = fineMicroGrain(gx, gz).mul(0.02);
+      const baySandBlend = smoothstep(float(-112), float(-156), gx);
 
-      let groundCol = mix(color('#4e5441'), color('#666e56'), turfPatch);
-      groundCol = mix(groundCol, color('#a89b84'), baySandBlend.mul(0.42));
-      groundCol = mix(groundCol, groundCol.mul(0.72), uRain.mul(0.38));
+      let groundCol = mix(color('#363d2d'), color('#4b543d'), turfPatch.mul(0.7).add(turfFine.mul(0.3)));
+      if (concAlbedoTex) {
+        const gUv = vec2(gx, gz).mul(0.12);
+        groundCol = mix(groundCol, texture(concAlbedoTex, gUv).rgb.mul(0.56), float(0.22));
+      }
+      groundCol = mix(groundCol, color('#756d5d'), baySandBlend.mul(0.46));
+      groundCol = mix(groundCol, groundCol.mul(0.64), uRain.mul(0.45));
 
       groundMaterial.colorNode = groundCol.add(vec3(turfGrain, turfGrain, turfGrain));
-      groundMaterial.roughnessNode = mix(float(0.9), float(0.44), uRain.mul(0.7));
-      groundMaterial.metalnessNode = mix(float(0.02), float(0.14), uRain);
-      groundMaterial.emissiveNode = coolTealRim.mul(baseFresnel.mul(0.025).mul(float(1).sub(uNight)));
+      groundMaterial.roughnessNode = mix(float(0.92), float(0.42), uRain.mul(0.72));
+      groundMaterial.metalnessNode = mix(float(0.02), float(0.12), uRain);
 
       // -----------------------------------------------------------------------
-      // 8. Streetlamp & Festoon Emissive Bulbs (Manila Gold & Warm Coral)
+      // 8. Streetlamp & Festoon HDR Emissive Bulbs (triggers subtle WebGPU Bloom!)
       // -----------------------------------------------------------------------
       const lampBulbMaterial = register(
         new THREE.MeshStandardMaterial({
-          color: '#fdf5df',
-          emissive: new THREE.Color('#e8b254'),
-          emissiveIntensity: 1.5,
-          roughness: 0.18,
+          color: '#fff4dc',
+          emissive: new THREE.Color('#ffbd59'),
+          emissiveIntensity: 1.8,
+          roughness: 0.16,
         }),
       );
 
       const festoonBulbMaterial = register(
         new THREE.MeshStandardMaterial({
-          color: '#fff5ea',
-          emissive: new THREE.Color('#f29263'),
-          emissiveIntensity: 2.1,
-          roughness: 0.15,
+          color: '#fff3e2',
+          emissive: new THREE.Color('#ff9d4a'),
+          emissiveIntensity: 2.2,
+          roughness: 0.14,
         }),
       );
 
@@ -569,52 +785,59 @@ export function createMaterialRegistry(
             THREE.MathUtils.clamp(1 - Math.abs(uSunDir.value.y - 0.12) / 0.36, 0, 1) *
             (1 - nightFactor * 0.42);
 
+          // HDR emissive intensity tuned so WebGPU Bloom produces soft realistic bulb halos at dusk/night
           lampBulbMaterial.emissiveIntensity =
-            0.35 + uSunset.value * 0.95 + nightFactor * 3.1 + rainIntensity * 1.15;
+            0.35 + uSunset.value * 1.35 + nightFactor * 4.2 + rainIntensity * 1.4;
           festoonBulbMaterial.emissiveIntensity =
-            0.65 + uSunset.value * 1.1 + nightFactor * 2.9 + rainIntensity * 0.95;
+            0.55 + uSunset.value * 1.45 + nightFactor * 3.8 + rainIntensity * 1.15;
         },
         dispose: () => {
           for (const m of disposable) m.dispose();
         },
       };
     } catch {
-      // Fallback cleanly to standard materials below if node compilation fails
+      // Fallback cleanly to standard PBR materials below if node compilation fails
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Standard WebGL2 / WebGL fallback materials (harmonized to MAYNILA palette)
+  // Standard WebGL2 / WebGL PBR fallback materials (consuming PBR map sets)
   // ---------------------------------------------------------------------------
   const roadStd = register(
     new THREE.MeshStandardMaterial({
-      color: '#3f444d',
-      map: textures.roadAsphalt ?? undefined,
-      roughness: 0.82,
-      metalness: 0.05,
+      color: '#2a2e36',
+      map: textures.asphaltPbr?.albedo ?? textures.roadAsphalt ?? undefined,
+      normalMap: textures.asphaltPbr?.normal ?? undefined,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: textures.asphaltPbr?.roughness ?? undefined,
+      aoMap: textures.asphaltPbr?.ao ?? undefined,
+      roughness: 0.84,
+      metalness: 0.04,
     }),
   );
 
   const oceanStd = register(
     new THREE.MeshStandardMaterial({
-      color: '#1e767d',
-      emissive: new THREE.Color('#0f4452'),
-      emissiveIntensity: 0.24,
-      roughness: 0.16,
-      metalness: 0.28,
+      color: '#0a3344',
+      emissive: new THREE.Color('#061e2b'),
+      emissiveIntensity: 0.22,
+      roughness: 0.1,
+      metalness: 0.14,
     }),
   );
 
-  const cbdColors = ['#3d7484', '#345e7b', '#497d82', '#4a6e7e'];
+  const cbdColors = ['#1e3444', '#1a2c3d', '#213842', '#253340'];
   const cbdTowerMaterials = cbdColors.map((hex) =>
     register(
       new THREE.MeshStandardMaterial({
         color: hex,
-        map: textures.cbdGlass ?? undefined,
-        emissive: new THREE.Color('#ffd48a'),
+        map: textures.cbdGlassPbr?.albedo ?? textures.cbdGlass ?? undefined,
+        normalMap: textures.cbdGlassPbr?.normal ?? undefined,
+        roughnessMap: textures.cbdGlassPbr?.roughness ?? undefined,
+        emissive: new THREE.Color('#ffd084'),
         emissiveMap: textures.cbdGlassEmissive ?? undefined,
-        emissiveIntensity: 0.24,
-        roughness: 0.18,
+        emissiveIntensity: 0.28,
+        roughness: 0.12,
         metalness: 0.78,
       }),
     ),
@@ -622,41 +845,59 @@ export function createMaterialRegistry(
 
   const oldTownWallMaterial = register(
     new THREE.MeshStandardMaterial({
-      color: '#e6dcc8',
-      map: textures.oldTownWall ?? undefined,
-      roughness: 0.85,
-      metalness: 0.03,
+      color: '#bfb29c',
+      map: textures.oldTownPbr?.albedo ?? textures.oldTownWall ?? undefined,
+      normalMap: textures.oldTownPbr?.normal ?? undefined,
+      roughnessMap: textures.oldTownPbr?.roughness ?? undefined,
+      aoMap: textures.oldTownPbr?.ao ?? undefined,
+      roughness: 0.86,
+      metalness: 0.02,
     }),
   );
 
   const seawallMaterial = register(
-    new THREE.MeshStandardMaterial({ color: '#c0b29d', roughness: 0.86, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      color: '#7e786e',
+      map: textures.concretePbr?.albedo ?? undefined,
+      normalMap: textures.concretePbr?.normal ?? undefined,
+      roughnessMap: textures.concretePbr?.roughness ?? undefined,
+      roughness: 0.88,
+      metalness: 0.03,
+    }),
   );
   const promenadeMaterial = register(
-    new THREE.MeshStandardMaterial({ color: '#d4c8b2', roughness: 0.78, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      color: '#9c9486',
+      map: textures.concretePbr?.albedo ?? undefined,
+      normalMap: textures.concretePbr?.normal ?? undefined,
+      roughnessMap: textures.concretePbr?.roughness ?? undefined,
+      aoMap: textures.concretePbr?.ao ?? undefined,
+      roughness: 0.82,
+      metalness: 0.03,
+    }),
   );
   const groundMaterial = register(
-    new THREE.MeshStandardMaterial({ color: '#5c644f', roughness: 0.9, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({ color: '#424a36', roughness: 0.92, metalness: 0.02 }),
   );
   const lampBulbMaterial = register(
     new THREE.MeshStandardMaterial({
-      color: '#fdf5df',
-      emissive: new THREE.Color('#e8b254'),
-      emissiveIntensity: 1.5,
-      roughness: 0.18,
+      color: '#fff4dc',
+      emissive: new THREE.Color('#ffbd59'),
+      emissiveIntensity: 1.8,
+      roughness: 0.16,
     }),
   );
   const festoonBulbMaterial = register(
     new THREE.MeshStandardMaterial({
-      color: '#fff5ea',
-      emissive: new THREE.Color('#f29263'),
-      emissiveIntensity: 2.1,
-      roughness: 0.15,
+      color: '#fff3e2',
+      emissive: new THREE.Color('#ff9d4a'),
+      emissiveIntensity: 2.2,
+      roughness: 0.14,
     }),
   );
 
-  const dryRoadColor = new THREE.Color('#3f444d');
-  const wetRoadColor = new THREE.Color('#1a212c');
+  const dryRoadColor = new THREE.Color('#2a2e36');
+  const wetRoadColor = new THREE.Color('#121820');
 
   return {
     mode: 'webgl',
@@ -673,16 +914,18 @@ export function createMaterialRegistry(
       const sunset =
         THREE.MathUtils.clamp(1 - Math.abs(sunDir.y - 0.12) / 0.36, 0, 1) *
         (1 - nightFactor * 0.42);
-      roadStd.roughness = THREE.MathUtils.lerp(0.82, 0.12, rainIntensity);
-      roadStd.metalness = THREE.MathUtils.lerp(0.05, 0.68, rainIntensity);
-      roadStd.color.copy(dryRoadColor).lerp(wetRoadColor, rainIntensity * 0.72);
-      oceanStd.emissive.copy(sunColor).multiplyScalar(0.1 + sunset * 0.16 + (1 - nightFactor) * 0.1);
-      const windowGlow = 0.12 + sunset * 0.25 + nightFactor * 1.55 + rainIntensity * 0.26;
+      roadStd.roughness = THREE.MathUtils.lerp(0.84, 0.09, rainIntensity);
+      roadStd.metalness = THREE.MathUtils.lerp(0.04, 0.55, rainIntensity);
+      roadStd.color.copy(dryRoadColor).lerp(wetRoadColor, rainIntensity * 0.75);
+      oceanStd.emissive.copy(sunColor).multiplyScalar(0.08 + sunset * 0.14 + (1 - nightFactor) * 0.08);
+      const windowGlow = 0.14 + sunset * 0.3 + nightFactor * 1.75 + rainIntensity * 0.28;
       for (const m of cbdTowerMaterials) {
         (m as THREE.MeshStandardMaterial).emissiveIntensity = windowGlow;
       }
-      lampBulbMaterial.emissiveIntensity = 0.35 + sunset * 0.95 + nightFactor * 3.1 + rainIntensity * 1.15;
-      festoonBulbMaterial.emissiveIntensity = 0.65 + sunset * 1.1 + nightFactor * 2.9 + rainIntensity * 0.95;
+      lampBulbMaterial.emissiveIntensity =
+        0.35 + sunset * 1.35 + nightFactor * 4.2 + rainIntensity * 1.4;
+      festoonBulbMaterial.emissiveIntensity =
+        0.55 + sunset * 1.45 + nightFactor * 3.8 + rainIntensity * 1.15;
     },
     dispose: () => {
       for (const m of disposable) m.dispose();

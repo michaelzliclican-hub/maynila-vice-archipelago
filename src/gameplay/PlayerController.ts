@@ -23,12 +23,13 @@ export class PlayerController {
   public nearbyVehicle: DrivableVehicle | null = null;
   public cameraPreset: CameraPreset = 'chase';
 
-  // Camera rig state (heroic GTA 5/6 over-the-shoulder distance)
+  // Camera rig state (GTA 5 low-slung chase & heroic over-the-shoulder distance)
   private orbitYaw = 0;
   private orbitPitch = 0.16;
   private orbitDist = 4.6;
   private readonly camCurrentPos = new THREE.Vector3();
   private readonly camCurrentLook = new THREE.Vector3();
+  private snapCameraNextFrame = false;
   private verticalVel = 0;
   private isGrounded = true;
   private currentSpeed = 0;
@@ -104,16 +105,57 @@ export class PlayerController {
     if (dist !== undefined) this.orbitDist = THREE.MathUtils.clamp(dist, 2.2, 16);
   }
 
+  private computeVehicleChaseTargets(
+    v: DrivableVehicle,
+    outPos: THREE.Vector3,
+    outLook: THREE.Vector3,
+  ): void {
+    const vPos = v.getPosition();
+    if (this.cameraPreset === 'hood') {
+      const hoodOff = new THREE.Vector3(
+        v.spec.hoodCameraOffset.x,
+        v.spec.hoodCameraOffset.y,
+        v.spec.hoodCameraOffset.z,
+      ).applyQuaternion(v.getQuaternion());
+      outPos.copy(vPos).add(hoodOff);
+      const lookAhead = new THREE.Vector3(0, 0, 18).applyQuaternion(v.getQuaternion());
+      outLook.copy(outPos).add(lookAhead);
+      return;
+    }
+
+    const isFar = this.cameraPreset === 'far';
+    const distScale = isFar ? 1.24 : 0.82;
+    const heightScale = isFar ? 1.02 : 0.7;
+    const backDist = Math.abs(v.spec.cameraOffset.z) * distScale;
+    const baseHeight = v.spec.cameraOffset.y * heightScale;
+    const pitchLift = Math.sin(this.orbitPitch) * 1.65;
+
+    const camX = vPos.x - Math.sin(this.orbitYaw) * backDist;
+    const camZ = vPos.z - Math.cos(this.orbitYaw) * backDist;
+    const minGroundY = this.getGroundHeight(camX, camZ) + 0.65;
+    outPos.set(camX, Math.max(minGroundY, vPos.y + baseHeight + pitchLift), camZ);
+
+    // Look slightly ahead of the car so the glossy rear haunches sit in the lower-third
+    // while Roxas Baywalk, Manila Bay sunset, and the Makati/BGC skyline frame above
+    const lookAhead = v.type === 'jeepney' ? 2.8 : 2.5;
+    const lookHeight = v.type === 'jeepney' ? 1.48 : 1.06;
+    outLook.set(
+      vPos.x + Math.sin(this.orbitYaw) * lookAhead,
+      vPos.y + lookHeight,
+      vPos.z + Math.cos(this.orbitYaw) * lookAhead,
+    );
+  }
+
   teleport(pos: THREE.Vector3, yaw?: number): void {
     if (this.activeVehicle) {
-      const q = new THREE.Quaternion().setFromAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        yaw ?? this.activeVehicle.getYaw(),
-      );
+      const targetYaw = yaw ?? this.activeVehicle.getYaw();
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), targetYaw);
       this.activeVehicle.body.setTranslation({ x: pos.x, y: pos.y + 1.2, z: pos.z }, true);
       this.activeVehicle.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
       this.activeVehicle.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       this.activeVehicle.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      this.orbitYaw = targetYaw;
+      this.computeVehicleChaseTargets(this.activeVehicle, this.camCurrentPos, this.camCurrentLook);
     }
     this.position.copy(pos);
     this.position.y = this.getGroundHeight(pos.x, pos.z);
@@ -126,13 +168,21 @@ export class PlayerController {
     }
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
+    this.snapCameraNextFrame = true;
   }
 
   enterVehicle(vehicle: DrivableVehicle): void {
     this.activeVehicle = vehicle;
     this.mesh.visible = false;
     this.currentSpeed = 0;
-    this.orbitYaw = vehicle.getYaw();
+    const vPos = vehicle.getPosition();
+    const vYaw = vehicle.getYaw();
+    this.position.set(vPos.x, vPos.y, vPos.z);
+    this.yaw = vYaw;
+    this.orbitYaw = vYaw;
+    this.orbitPitch = 0.09;
+    this.computeVehicleChaseTargets(vehicle, this.camCurrentPos, this.camCurrentLook);
+    this.snapCameraNextFrame = true;
   }
 
   exitVehicle(): DrivableVehicle | null {
@@ -149,10 +199,13 @@ export class PlayerController {
     this.isGrounded = true;
     this.currentSpeed = 0;
     this.yaw = prev.getYaw();
+    this.orbitYaw = this.yaw;
+    this.orbitPitch = 0.16;
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
     this.mesh.visible = true;
     this.activeVehicle = null;
+    this.snapCameraNextFrame = true;
     return prev;
   }
 
@@ -163,6 +216,7 @@ export class PlayerController {
     vehicles: DrivableVehicle[],
     gameMode: GameMode,
     simPaused: boolean,
+    nightFactor?: number,
   ): { enteredOrExited?: 'enter' | 'exit'; drifted: boolean } {
     const mouse = input.consumeMouseDelta();
     let enteredOrExited: 'enter' | 'exit' | undefined;
@@ -228,7 +282,7 @@ export class PlayerController {
 
       if (!simPaused) {
         drifted = handbrake && v.getSpeedKmh() > 22;
-        v.stepPhysics(dt, { throttle, steer, handbrake }, true, 0);
+        v.stepPhysics(dt, { throttle, steer, handbrake }, true, nightFactor);
       }
 
       const vPos = v.getPosition();
@@ -237,41 +291,34 @@ export class PlayerController {
       this.yaw = vYaw;
       this.nearbyVehicle = null;
 
-      const targetPos = new THREE.Vector3();
-      const targetLook = new THREE.Vector3(vPos.x, vPos.y + 1.15, vPos.z);
-
-      if (this.cameraPreset === 'hood') {
-        const hoodOff = new THREE.Vector3(
-          v.spec.hoodCameraOffset.x,
-          v.spec.hoodCameraOffset.y,
-          v.spec.hoodCameraOffset.z,
-        ).applyQuaternion(v.getQuaternion());
-        targetPos.copy(vPos).add(hoodOff);
-        const lookAhead = new THREE.Vector3(0, 0, 18).applyQuaternion(v.getQuaternion());
-        targetLook.copy(targetPos).add(lookAhead);
-        this.camCurrentPos.copy(targetPos);
-        this.camCurrentLook.copy(targetLook);
-      } else {
-        const distScale = this.cameraPreset === 'far' ? 1.48 : 1.0;
-        if (!mouse.isLooking && this.cameraPreset !== 'orbit' && Math.abs(v.getSpeedMs()) > 1.2) {
-          let diff = vYaw - this.orbitYaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          this.orbitYaw += diff * Math.min(1, dt * 3.6);
-        }
-        const backDist = Math.abs(v.spec.cameraOffset.z) * distScale;
-        const height = v.spec.cameraOffset.y * (this.cameraPreset === 'far' ? 1.35 : 1.0);
-        targetPos.set(
-          vPos.x - Math.sin(this.orbitYaw) * backDist,
-          vPos.y + height + Math.sin(this.orbitPitch) * 2.2,
-          vPos.z - Math.cos(this.orbitYaw) * backDist,
-        );
-        this.camCurrentPos.lerp(targetPos, Math.min(1, dt * 7.5));
-        this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 11));
+      if (
+        this.cameraPreset !== 'hood' &&
+        !mouse.isLooking &&
+        this.cameraPreset !== 'orbit' &&
+        Math.abs(v.getSpeedMs()) > 1.2
+      ) {
+        let diff = vYaw - this.orbitYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.orbitYaw += diff * Math.min(1, dt * 3.8);
       }
 
-      const speedFov = 56 + Math.min(18, v.getSpeedKmh() * 0.14);
-      camera.fov = THREE.MathUtils.lerp(camera.fov, speedFov, dt * 5);
+      const targetPos = new THREE.Vector3();
+      const targetLook = new THREE.Vector3();
+      this.computeVehicleChaseTargets(v, targetPos, targetLook);
+
+      const speedFov = 50 + Math.min(8, v.getSpeedKmh() * 0.065);
+      if (this.snapCameraNextFrame || this.cameraPreset === 'hood') {
+        this.camCurrentPos.copy(targetPos);
+        this.camCurrentLook.copy(targetLook);
+        camera.fov = speedFov;
+        this.snapCameraNextFrame = false;
+      } else {
+        this.camCurrentPos.lerp(targetPos, Math.min(1, dt * 8.0));
+        this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 11.5));
+        camera.fov = THREE.MathUtils.lerp(camera.fov, speedFov, dt * 5.5);
+      }
+
       camera.updateProjectionMatrix();
       camera.position.copy(this.camCurrentPos);
       camera.lookAt(this.camCurrentLook);
@@ -386,9 +433,16 @@ export class PlayerController {
       this.position.y + 1.48 + Math.sin(this.orbitPitch) * dist,
       this.position.z - Math.cos(this.orbitYaw) * Math.cos(this.orbitPitch) * dist + rightVec.z * shoulderOff,
     );
-    this.camCurrentPos.lerp(camPos, Math.min(1, dt * 9.5));
-    this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 12));
-    camera.fov = THREE.MathUtils.lerp(camera.fov, sprint && moving ? 58 : 50, dt * 6);
+    if (this.snapCameraNextFrame) {
+      this.camCurrentPos.copy(camPos);
+      this.camCurrentLook.copy(targetLook);
+      camera.fov = 50;
+      this.snapCameraNextFrame = false;
+    } else {
+      this.camCurrentPos.lerp(camPos, Math.min(1, dt * 9.5));
+      this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 12));
+      camera.fov = THREE.MathUtils.lerp(camera.fov, sprint && moving ? 58 : 50, dt * 6);
+    }
     camera.updateProjectionMatrix();
     camera.position.copy(this.camCurrentPos);
     camera.lookAt(this.camCurrentLook);
