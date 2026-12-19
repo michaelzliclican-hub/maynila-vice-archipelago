@@ -1,0 +1,164 @@
+import * as THREE from 'three';
+import type { MinimapBlip, VehicleType } from '@/engine/types';
+import type { CityLayout, RoadNode } from '@/world/CityLayout';
+import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
+import { createVehicleRig, type VehicleRig } from './VehicleFactory';
+
+interface TrafficAgent {
+  id: string;
+  type: VehicleType;
+  rig: VehicleRig;
+  currentNode: RoadNode;
+  targetNode: RoadNode;
+  position: THREE.Vector3;
+  yaw: number;
+  speed: number;
+  baseSpeed: number;
+  color: string;
+}
+
+export class TrafficSystem {
+  private readonly agents: TrafficAgent[] = [];
+  private readonly nodeMap = new Map<string, RoadNode>();
+  private readonly group = new THREE.Group();
+  private readonly scene: THREE.Scene;
+
+  constructor(
+    scene: THREE.Scene,
+    layout: CityLayout,
+    textures: ProceduralTexturePack,
+    count = 18,
+  ) {
+    this.scene = scene;
+    for (const node of layout.roadNodes) {
+      this.nodeMap.set(node.id, node);
+    }
+
+    const types: VehicleType[] = ['jeepney', 'sportscar', 'tricycle', 'sportscar', 'jeepney'];
+    const blipColors: Record<VehicleType, string> = {
+      jeepney: '#facc15',
+      tricycle: '#38bdf8',
+      sportscar: '#e2e8f0',
+    };
+
+    const usableNodes = layout.roadNodes.filter((n) => n.nextIds.length > 0);
+    const step = Math.max(1, Math.floor(usableNodes.length / count));
+
+    for (let i = 0; i < count && i * step < usableNodes.length; i++) {
+      const startNode = usableNodes[i * step];
+      const nextId = startNode.nextIds[i % startNode.nextIds.length];
+      const targetNode = this.nodeMap.get(nextId) ?? startNode;
+      const type = types[i % types.length];
+      const rig = createVehicleRig(type, textures, i % 3);
+
+      const pos = new THREE.Vector3(startNode.x, 0.56, startNode.z);
+      const dx = targetNode.x - startNode.x;
+      const dz = targetNode.z - startNode.z;
+      const yaw = Math.atan2(dx, dz);
+
+      rig.root.position.copy(pos);
+      rig.root.rotation.y = yaw;
+      this.group.add(rig.root);
+
+      const baseSpeed = type === 'tricycle' ? 8.2 : type === 'jeepney' ? 10.5 : 13.8;
+      this.agents.push({
+        id: `ai-${i}`,
+        type,
+        rig,
+        currentNode: startNode,
+        targetNode,
+        position: pos,
+        yaw,
+        speed: baseSpeed * 0.7,
+        baseSpeed,
+        color: blipColors[type],
+      });
+    }
+
+    scene.add(this.group);
+  }
+
+  update(dt: number, playerPos: THREE.Vector3, nightFactor: number): void {
+    for (const a of this.agents) {
+      const toTargetX = a.targetNode.x - a.position.x;
+      const toTargetZ = a.targetNode.z - a.position.z;
+      const dist = Math.hypot(toTargetX, toTargetZ);
+
+      if (dist < 4.5) {
+        a.currentNode = a.targetNode;
+        const choices = a.currentNode.nextIds;
+        if (choices.length > 0) {
+          const nextId = choices[Math.floor(Math.random() * choices.length)];
+          const nextNode = this.nodeMap.get(nextId);
+          if (nextNode) a.targetNode = nextNode;
+        }
+      }
+
+      const desiredYaw = Math.atan2(toTargetX, toTargetZ);
+      let diff = desiredYaw - a.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      a.yaw += diff * Math.min(1, dt * 4.2);
+
+      // Forward obstacle check (stop for player or other AI cars ahead)
+      const fwdX = Math.sin(a.yaw);
+      const fwdZ = Math.cos(a.yaw);
+      let blocked = false;
+
+      const px = playerPos.x - a.position.x;
+      const pz = playerPos.z - a.position.z;
+      const pDist = Math.hypot(px, pz);
+      if (pDist < 10.5) {
+        const dot = (px * fwdX + pz * fwdZ) / Math.max(0.01, pDist);
+        if (dot > 0.78) blocked = true;
+      }
+
+      if (!blocked) {
+        for (const other of this.agents) {
+          if (other === a) continue;
+          const ox = other.position.x - a.position.x;
+          const oz = other.position.z - a.position.z;
+          const oDist = Math.hypot(ox, oz);
+          if (oDist < 9.5) {
+            const dot = (ox * fwdX + oz * fwdZ) / Math.max(0.01, oDist);
+            if (dot > 0.8) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const targetSpeed = blocked ? 0 : a.baseSpeed;
+      a.speed = THREE.MathUtils.lerp(a.speed, targetSpeed, Math.min(1, dt * (blocked ? 6.0 : 2.2)));
+
+      a.position.x += fwdX * a.speed * dt;
+      a.position.z += fwdZ * a.speed * dt;
+      a.rig.root.position.set(a.position.x, a.position.y, a.position.z);
+      a.rig.root.rotation.y = a.yaw;
+
+      // Subtle headlight/taillight glow
+      a.rig.headLightsMat.emissiveIntensity = 0.5 + nightFactor * 2.5;
+      a.rig.brakeLightsMat.emissiveIntensity = blocked ? 2.8 : 0.45 + nightFactor * 0.8;
+    }
+  }
+
+  getBlips(): MinimapBlip[] {
+    return this.agents.map((a) => ({
+      id: a.id,
+      x: a.position.x,
+      z: a.position.z,
+      yaw: a.yaw,
+      kind: 'traffic',
+      vehicleType: a.type,
+      color: a.color,
+    }));
+  }
+
+  dispose(): void {
+    this.scene.remove(this.group);
+    for (const a of this.agents) {
+      a.rig.dispose();
+    }
+  }
+}
