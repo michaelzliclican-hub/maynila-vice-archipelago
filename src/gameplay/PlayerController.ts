@@ -4,6 +4,15 @@ import type { InputManager } from '@/engine/InputManager';
 import type { DrivableVehicle } from './VehicleController';
 import { createProtagonistRig, type ProtagonistRig } from './ProtagonistFactory';
 
+const NS_AVENUES: ReadonlyArray<{ x: number; halfWidth: number }> = [
+  { x: -130, halfWidth: 10 }, // Roxas Baywalk Blvd (width 20)
+  { x: -30, halfWidth: 8 },
+  { x: 70, halfWidth: 8 },
+  { x: 170, halfWidth: 8 },
+];
+
+const EW_STREETS: ReadonlyArray<number> = [-210, -110, -10, 90, 190];
+
 export class PlayerController {
   public readonly mesh: THREE.Group;
   public readonly rig: ProtagonistRig;
@@ -22,6 +31,8 @@ export class PlayerController {
   private readonly camCurrentLook = new THREE.Vector3();
   private verticalVel = 0;
   private isGrounded = true;
+  private currentSpeed = 0;
+  private moveDir = new THREE.Vector3(0, 0, 1);
 
   // Studio free-fly camera state
   public readonly studioPos = new THREE.Vector3(-168, 18, 48);
@@ -29,10 +40,28 @@ export class PlayerController {
   private studioPitch = -0.26;
 
   private getGroundHeight(x: number, z: number): number {
-    // Roxas Baywalk stone promenade top sits at y=0.35; Sunset Pier top sits at y=0.40
-    if (x <= -174 && z >= -16 && z <= 16) return 0.41;
-    if (x <= -140 && x >= -175) return 0.355;
-    return 0.09;
+    // Sunset Pier top sits at exact y = 0.40 (box height 0.8 centered at y = 0)
+    if (x <= -174 && x >= -242 && z >= -16 && z <= 16) return 0.40;
+    // Roxas Baywalk stone promenade top sits at exact y = 0.345 (box height 0.35 centered at y = 0.17)
+    if (x >= -175 && x <= -140 && z >= -245 && z <= 235) return 0.345;
+    // Poblacion Heritage Fountain circular stone apron top sits at exact y = 0.20 (radius 12.5 around (20, 40))
+    if (Math.hypot(x - 20, z - 40) <= 12.5) return 0.20;
+    // Poblacion Market Plaza cobblestone slab top sits at exact y = 0.14 (x in [-22, 62], z in [-2, 82])
+    if (x >= -22 && x <= 62 && z >= -2 && z <= 82) return 0.14;
+    // E-W asphalt streets top sits at y = 0.09 (height 0.08 centered at y = 0.05)
+    if (x >= -140 && x <= 186) {
+      for (const sz of EW_STREETS) {
+        if (Math.abs(z - sz) <= 8) return 0.09;
+      }
+    }
+    // N-S asphalt avenues top sits at y = 0.08 (height 0.08 centered at y = 0.04)
+    if (z >= -220 && z <= 200) {
+      for (const ave of NS_AVENUES) {
+        if (Math.abs(x - ave.x) <= ave.halfWidth) return 0.08;
+      }
+    }
+    // Landmass ground slab top sits at exact y = 0.00
+    return 0.0;
   }
 
   constructor(scene: THREE.Scene, startPos: THREE.Vector3, startYaw: number) {
@@ -88,6 +117,9 @@ export class PlayerController {
     }
     this.position.copy(pos);
     this.position.y = this.getGroundHeight(pos.x, pos.z);
+    this.verticalVel = 0;
+    this.isGrounded = true;
+    this.currentSpeed = 0;
     if (yaw !== undefined) {
       this.yaw = yaw;
       this.orbitYaw = yaw;
@@ -99,6 +131,7 @@ export class PlayerController {
   enterVehicle(vehicle: DrivableVehicle): void {
     this.activeVehicle = vehicle;
     this.mesh.visible = false;
+    this.currentSpeed = 0;
     this.orbitYaw = vehicle.getYaw();
   }
 
@@ -112,6 +145,9 @@ export class PlayerController {
     const ex = vPos.x + exitOffset.x;
     const ez = vPos.z + exitOffset.z;
     this.position.set(ex, this.getGroundHeight(ex, ez), ez);
+    this.verticalVel = 0;
+    this.isGrounded = true;
+    this.currentSpeed = 0;
     this.yaw = prev.getYaw();
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
@@ -242,7 +278,7 @@ export class PlayerController {
       return { enteredOrExited, drifted };
     }
 
-    // On-Foot 3rd-Person Movement
+    // On-Foot 3rd-Person Movement (smooth acceleration, turn-banking & landing spring)
     const moveFwd =
       (input.isDown('KeyW') || input.isDown('ArrowUp') ? 1 : 0) -
       (input.isDown('KeyS') || input.isDown('ArrowDown') ? 1 : 0);
@@ -252,42 +288,74 @@ export class PlayerController {
 
     const moving = !simPaused && (moveFwd !== 0 || moveRight !== 0);
     const sprint = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
-    const speed = moving ? (sprint ? 10.5 : 5.8) : 0;
+    const targetSpeed = moving ? (sprint ? 10.5 : 5.8) : 0;
 
+    // Responsive smooth acceleration & crisp deceleration
+    const accelRate = moving ? (sprint ? 11.5 : 13.5) : 16.0;
+    this.currentSpeed = THREE.MathUtils.lerp(this.currentSpeed, targetSpeed, Math.min(1, dt * accelRate));
+    if (!moving && this.currentSpeed < 0.08) {
+      this.currentSpeed = 0;
+    }
+
+    let turnRate = 0;
     if (moving) {
       const camFwd = new THREE.Vector3(Math.sin(this.orbitYaw), 0, Math.cos(this.orbitYaw));
       const camRight = new THREE.Vector3(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
-      const moveDir = camFwd.multiplyScalar(moveFwd).add(camRight.multiplyScalar(moveRight)).normalize();
+      this.moveDir.copy(camFwd).multiplyScalar(moveFwd).addScaledVector(camRight, moveRight).normalize();
 
-      this.position.x = THREE.MathUtils.clamp(this.position.x + moveDir.x * speed * dt, -238, 200);
-      this.position.z = THREE.MathUtils.clamp(this.position.z + moveDir.z * speed * dt, -230, 220);
+      const targetYaw = Math.atan2(this.moveDir.x, this.moveDir.z);
+      let diff = targetYaw - this.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const yawStep = diff * Math.min(1, dt * 11.5);
+      this.yaw += yawStep;
+      turnRate = dt > 0.0001 ? yawStep / dt : 0;
+    }
+
+    if (!simPaused && this.currentSpeed > 0.05) {
+      this.position.x = THREE.MathUtils.clamp(this.position.x + this.moveDir.x * this.currentSpeed * dt, -238, 200);
+      this.position.z = THREE.MathUtils.clamp(this.position.z + this.moveDir.z * this.currentSpeed * dt, -230, 220);
 
       const onPier = this.position.z >= -15 && this.position.z <= 15 && this.position.x >= -240;
       if (!onPier && this.position.x < -172.5) {
         this.position.x = -172.5;
       }
-
-      const targetYaw = Math.atan2(moveDir.x, moveDir.z);
-      let diff = targetYaw - this.yaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, dt * 12);
     }
 
+    let landImpact = 0;
     if (!simPaused && input.consumePress('Space') && this.isGrounded) {
-      this.verticalVel = 7.4;
+      this.verticalVel = 7.2;
       this.isGrounded = false;
     }
+
     const groundY = this.getGroundHeight(this.position.x, this.position.z);
-    this.verticalVel -= 20 * dt;
-    this.position.y += this.verticalVel * dt;
-    if (this.position.y <= groundY) {
-      this.position.y = groundY;
-      this.verticalVel = 0;
-      this.isGrounded = true;
+    if (this.isGrounded) {
+      // Smoothly glide across curbs/steps between road, promenade & Sunset Pier
+      const stepDelta = groundY - this.position.y;
+      if (Math.abs(stepDelta) < 0.48) {
+        this.position.y = THREE.MathUtils.lerp(this.position.y, groundY, Math.min(1, dt * 20));
+        if (Math.abs(groundY - this.position.y) < 0.001) {
+          this.position.y = groundY;
+        }
+      } else {
+        this.isGrounded = false;
+      }
+    } else {
+      this.verticalVel -= 20.5 * dt;
+      this.position.y += this.verticalVel * dt;
+      if (this.position.y <= groundY) {
+        landImpact = THREE.MathUtils.clamp(Math.abs(this.verticalVel) / 10.5, 0.15, 1.0);
+        this.position.y = groundY;
+        this.verticalVel = 0;
+        this.isGrounded = true;
+      }
     }
 
-    this.rig.updateAnimation(dt, speed, sprint, !this.isGrounded);
+    this.rig.updateAnimation(dt, this.currentSpeed, sprint, !this.isGrounded, {
+      turnRate,
+      landImpact,
+      verticalVel: this.verticalVel,
+    });
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
 
