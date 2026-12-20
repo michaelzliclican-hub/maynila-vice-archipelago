@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Sunset,
@@ -18,10 +19,68 @@ import {
   Eye,
 } from 'lucide-react';
 import { parseSnapshot, serializeSnapshot } from '@/engine/CommandBus';
-import { TELEPORT_PRESETS, type VehicleType, type WeatherPreset } from '@/engine/types';
+import {
+  GRAPHICS_PRESETS,
+  TELEPORT_PRESETS,
+  type AntiAliasingMode,
+  type GraphicsPreset,
+  type GraphicsSettings,
+  type VehicleType,
+  type WeatherPreset,
+} from '@/engine/types';
 import { useGameStore } from '@/state/gameStore';
 
 const LOCAL_STORAGE_KEY = 'maynila_vice_archipelago_snapshot_v1';
+
+function ToggleRow({
+  label,
+  sublabel,
+  checked,
+  onToggle,
+  testId,
+}: {
+  label: string;
+  sublabel?: string;
+  checked: boolean;
+  onToggle: () => void;
+  testId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      data-testid={testId}
+      onClick={onToggle}
+      className="w-full px-2.5 py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/10 text-left flex items-center justify-between gap-2 cursor-pointer transition"
+    >
+      <div className="min-w-0">
+        <div className="font-semibold text-[11px] text-white/90 leading-tight">{label}</div>
+        {sublabel && <div className="text-[9px] text-white/45 leading-tight mt-0.5">{sublabel}</div>}
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <span
+          className={`text-[9px] font-black uppercase tracking-wider ${
+            checked ? 'text-amber-300' : 'text-white/40'
+          }`}
+        >
+          {checked ? 'ON' : 'OFF'}
+        </span>
+        <span
+          className={`w-7 h-4 rounded-full p-0.5 transition flex items-center ${
+            checked ? 'bg-amber-400/90 justify-end' : 'bg-white/15 justify-start'
+          }`}
+        >
+          <span
+            className={`w-3 h-3 rounded-full shadow transition ${
+              checked ? 'bg-slate-950' : 'bg-white/70'
+            }`}
+          />
+        </span>
+      </div>
+    </button>
+  );
+}
 
 export function WorldStudioDrawer() {
   const studioOpen = useGameStore((s) => s.studioOpen);
@@ -33,15 +92,34 @@ export function WorldStudioDrawer() {
   const rainIntensity = useGameStore((s) => s.rainIntensity);
   const wearingSunglasses = useGameStore((s) => s.wearingSunglasses);
   const entities = useGameStore((s) => s.entities);
+  const fps = useGameStore((s) => s.fps);
+  const rendererBackend = useGameStore((s) => s.rendererBackend);
+  const graphics = useGameStore((s) => s.graphics);
   const dispatch = useGameStore((s) => s.dispatch);
   const undo = useGameStore((s) => s.undo);
   const getSnapshot = useGameStore((s) => s.getSnapshot);
   const showToast = useGameStore((s) => s.showToast);
 
-  const [tab, setTab] = useState<'world' | 'spawn' | 'io' | 'ai'>('world');
+  const [tab, setTab] = useState<'world' | 'graphics' | 'spawn' | 'io' | 'ai'>('world');
   const [importText, setImportText] = useState('');
 
   if (!studioOpen) return null;
+
+  const updateGraphics = (partial: Partial<GraphicsSettings>) => {
+    dispatch({ type: 'SET_GRAPHICS_SETTINGS', settings: partial });
+  };
+
+  const presetOptions: Array<{ id: GraphicsPreset; label: string; spec: string }> = [
+    { id: 'low', label: 'Low', spec: '1024px • 1-CSM' },
+    { id: 'medium', label: 'Medium', spec: '2048px • 2-CSM' },
+    { id: 'high', label: 'High', spec: '2048px • 3-CSM' },
+    { id: 'ultra', label: 'Ultra-Max', spec: '4096px • TRAA' },
+  ];
+
+  const basePreset = GRAPHICS_PRESETS[graphics.preset];
+  const isCustomModified = (Object.keys(basePreset) as Array<keyof GraphicsSettings>).some(
+    (k) => graphics[k] !== basePreset[k],
+  );
 
   const weatherOptions: Array<{ id: WeatherPreset; label: string; icon: typeof Sun }> = [
     { id: 'sunny', label: 'Tropical Sun', icon: Sun },
@@ -101,7 +179,10 @@ export function WorldStudioDrawer() {
   };
 
   return (
-    <aside className="fixed top-16 right-4 bottom-36 z-30 w-[312px] hud-glass rounded-2xl border border-white/20 flex flex-col overflow-hidden pointer-events-auto shadow-2xl">
+    <aside
+      style={{ colorScheme: 'dark' }}
+      className="fixed top-16 right-4 bottom-36 z-30 w-[312px] hud-glass rounded-2xl border border-white/20 flex flex-col overflow-hidden pointer-events-auto shadow-2xl"
+    >
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
         <div>
@@ -163,18 +244,20 @@ export function WorldStudioDrawer() {
       </div>
 
       {/* Tabs */}
-      <div className="px-3 pt-2 flex gap-1 border-b border-white/10">
+      <div className="px-2.5 pt-2 flex gap-1 border-b border-white/10">
         {([
-          ['world', 'Atmosphere'],
+          ['world', 'Atmos'],
+          ['graphics', 'Graphics'],
           ['spawn', 'Spawn'],
-          ['io', 'World I/O'],
-          ['ai', 'AI (Ph 7)'],
+          ['io', 'I/O'],
+          ['ai', 'AI'],
         ] as const).map(([id, label]) => (
           <button
             key={id}
             type="button"
+            data-testid={`studio-tab-${id}`}
             onClick={() => setTab(id)}
-            className={`flex-1 pb-2 text-[11px] font-bold border-b-2 transition cursor-pointer ${
+            className={`flex-1 pb-2 text-[11px] font-bold whitespace-nowrap border-b-2 cursor-pointer ${
               tab === id
                 ? 'border-amber-400 text-amber-300'
                 : 'border-transparent text-white/55 hover:text-white/85'
@@ -186,7 +269,7 @@ export function WorldStudioDrawer() {
       </div>
 
       {/* Scrollable Panel Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-amber-400/50">
         {tab === 'world' && (
           <>
             <div className="space-y-2">
@@ -307,6 +390,387 @@ export function WorldStudioDrawer() {
           </>
         )}
 
+        {tab === 'graphics' && (
+          <>
+            {/* Live FPS + Renderer Backend Pill */}
+            <div className="px-3 py-2 rounded-xl bg-slate-950/60 border border-white/12 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    rendererBackend === 'webgpu'
+                      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+                      : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
+                  }`}
+                />
+                <span
+                  data-testid="graphics-backend"
+                  className="text-[10px] font-black tracking-[0.14em] uppercase text-white/90"
+                >
+                  {rendererBackend.toUpperCase()}
+                </span>
+                <span className="text-[10px] text-white/40">•</span>
+                <span className="text-[10px] font-bold text-amber-300/90 uppercase truncate">
+                  {graphics.preset === 'ultra' ? 'Ultra-Max' : graphics.preset}
+                  {isCustomModified ? '*' : ''}
+                </span>
+              </div>
+              <span
+                data-testid="graphics-fps"
+                className={`font-mono text-[11px] font-black shrink-0 ${
+                  fps >= 50 ? 'text-emerald-300' : fps >= 30 ? 'text-amber-300' : 'text-rose-300'
+                }`}
+              >
+                {Math.round(fps)} FPS
+              </span>
+            </div>
+
+            {/* 1-Click Quality Presets */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black tracking-widest uppercase text-white/60 flex items-center gap-1">
+                  <SlidersHorizontal className="w-3 h-3" /> Quality Presets
+                </span>
+                {isCustomModified && (
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-sky-300">
+                    Custom
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {presetOptions.map((opt) => {
+                  const active = graphics.preset === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`preset-${opt.id}`}
+                      onClick={() => dispatch({ type: 'SET_GRAPHICS_PRESET', preset: opt.id })}
+                      className={`px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                        active
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.18)]'
+                          : 'bg-white/6 border-white/10 text-white/80 hover:bg-white/12'
+                      }`}
+                    >
+                      <div className="font-black text-[11px] leading-tight">{opt.label}</div>
+                      <div
+                        className={`text-[9px] mt-0.5 leading-tight ${
+                          active ? 'text-amber-200/80' : 'text-white/45'
+                        }`}
+                      >
+                        {opt.spec}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Shadows & Lighting */}
+            <div className="space-y-2.5 pt-2 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Shadows &amp; Lighting
+              </div>
+
+              {/* Shadow Map Resolution */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">Shadow Map Resolution</span>
+                  <span className="font-mono text-amber-300 font-bold">
+                    {graphics.shadowResolution}px
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {([1024, 2048, 4096] as const).map((res) => (
+                    <button
+                      key={res}
+                      type="button"
+                      data-testid={`shadow-res-${res}`}
+                      onClick={() => updateGraphics({ shadowResolution: res })}
+                      className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                        graphics.shadowResolution === res
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/6 border-white/10 text-white/70 hover:bg-white/12'
+                      }`}
+                    >
+                      {res}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* CSM Cascades */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">CSM Cascades</span>
+                  <span className="font-mono text-amber-300 font-bold">
+                    {graphics.shadowCascades}×
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {([1, 2, 3] as const).map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      data-testid={`shadow-cascades-${count}`}
+                      onClick={() => updateGraphics({ shadowCascades: count })}
+                      className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                        graphics.shadowCascades === count
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/6 border-white/10 text-white/70 hover:bg-white/12'
+                      }`}
+                    >
+                      {count} {count === 1 ? 'Split' : 'Splits'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Shadow Distance */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">Shadow Distance</span>
+                  <span className="font-mono text-amber-300 font-bold">
+                    {Math.round(graphics.shadowDistance)}m
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={80}
+                  max={350}
+                  step={10}
+                  value={graphics.shadowDistance}
+                  onChange={(e) =>
+                    updateGraphics({ shadowDistance: parseFloat(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+
+              {/* Headlight Shadows */}
+              <ToggleRow
+                label="Headlight Shadows"
+                sublabel="Active player beam casts real shadows"
+                checked={graphics.headlightShadows}
+                onToggle={() => updateGraphics({ headlightShadows: !graphics.headlightShadows })}
+                testId="toggle-headlight-shadows"
+              />
+
+              {/* Streetlamp Light Pool */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">Streetlamp Light Pool</span>
+                  <span className="font-mono text-amber-300 font-bold">
+                    {graphics.streetLightPoolSize} lamps
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={6}
+                  step={1}
+                  value={graphics.streetLightPoolSize}
+                  onChange={(e) =>
+                    updateGraphics({ streetLightPoolSize: parseInt(e.target.value, 10) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+
+              {/* Contact AO Decals */}
+              <ToggleRow
+                label="Contact AO Decals"
+                sublabel="Ground-hugging vehicle & foot AO"
+                checked={graphics.contactShadows}
+                onToggle={() => updateGraphics({ contactShadows: !graphics.contactShadows })}
+                testId="toggle-contact-shadows"
+              />
+            </div>
+
+            {/* Post-FX & Atmosphere */}
+            <div className="space-y-2.5 pt-2 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Post-FX &amp; Atmosphere
+              </div>
+
+              {/* Anti-Aliasing */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">Anti-Aliasing</span>
+                  <span className="font-mono text-sky-300 font-bold uppercase">
+                    {graphics.antiAliasing}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {([
+                    ['traa', 'TRAA'],
+                    ['fxaa', 'FXAA'],
+                    ['off', 'Off'],
+                  ] as Array<[AntiAliasingMode, string]>).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`aa-${mode}`}
+                      onClick={() => updateGraphics({ antiAliasing: mode })}
+                      className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                        graphics.antiAliasing === mode
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                          : 'bg-white/6 border-white/10 text-white/70 hover:bg-white/12'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Live SSR */}
+              <ToggleRow
+                label="Live SSR"
+                sublabel="Screen-space wet road reflections"
+                checked={graphics.ssrEnabled}
+                onToggle={() => updateGraphics({ ssrEnabled: !graphics.ssrEnabled })}
+                testId="toggle-ssr"
+              />
+
+              {/* GTAO */}
+              <ToggleRow
+                label="GTAO"
+                sublabel="Ground-truth ambient occlusion"
+                checked={graphics.gtaoEnabled}
+                onToggle={() => updateGraphics({ gtaoEnabled: !graphics.gtaoEnabled })}
+                testId="toggle-gtao"
+              />
+
+              {/* HDR Bloom */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">HDR Bloom</span>
+                  <span className="font-mono text-amber-300 font-bold">
+                    {graphics.bloomStrength.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1.2}
+                  step={0.02}
+                  value={graphics.bloomStrength}
+                  onChange={(e) =>
+                    updateGraphics({ bloomStrength: parseFloat(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+
+              {/* Speed Motion Blur */}
+              <ToggleRow
+                label="Speed Motion Blur"
+                sublabel="Subtle peripheral streak above 60 km/h"
+                checked={graphics.motionBlurEnabled}
+                onToggle={() =>
+                  updateGraphics({ motionBlurEnabled: !graphics.motionBlurEnabled })
+                }
+                testId="toggle-motion-blur"
+              />
+
+              {/* Depth of Field + Focus Distance */}
+              <div className="space-y-2">
+                <ToggleRow
+                  label="Depth of Field"
+                  sublabel="Cinematic camera bokeh (off while driving)"
+                  checked={graphics.dofEnabled}
+                  onToggle={() => updateGraphics({ dofEnabled: !graphics.dofEnabled })}
+                  testId="toggle-dof"
+                />
+                <div
+                  className={`px-2.5 py-2 rounded-lg bg-slate-950/45 border border-white/8 space-y-1 transition ${
+                    graphics.dofEnabled ? 'opacity-100' : 'opacity-45'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-white/75">Focus Distance</span>
+                    <span className="font-mono text-sky-300 font-bold">
+                      {Math.round(graphics.dofFocusDistance)}m
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={3}
+                    max={120}
+                    step={1}
+                    disabled={!graphics.dofEnabled}
+                    data-testid="slider-dof-focus"
+                    value={graphics.dofFocusDistance}
+                    onChange={(e) =>
+                      updateGraphics({ dofFocusDistance: parseFloat(e.target.value) })
+                    }
+                    className="w-full studio-slider disabled:cursor-not-allowed"
+                  />
+                </div>
+              </div>
+
+              {/* Sunset Lens Flare */}
+              <ToggleRow
+                label="Sunset Lens Flare"
+                sublabel="Golden Manila Bay optical streak"
+                checked={graphics.lensFlareEnabled}
+                onToggle={() =>
+                  updateGraphics({ lensFlareEnabled: !graphics.lensFlareEnabled })
+                }
+                testId="toggle-lens-flare"
+              />
+
+              {/* Cloud Shadows */}
+              <ToggleRow
+                label="Cloud Shadows"
+                sublabel="Drifting 3D sunlit cloud dapples"
+                checked={graphics.cloudShadowsEnabled}
+                onToggle={() =>
+                  updateGraphics({ cloudShadowsEnabled: !graphics.cloudShadowsEnabled })
+                }
+                testId="toggle-cloud-shadows"
+              />
+
+              {/* Monsoon Tire Spray */}
+              <ToggleRow
+                label="Monsoon Tire Spray"
+                sublabel="Wet rear-tire mist & exhaust vapor"
+                checked={graphics.tireSprayEnabled}
+                onToggle={() =>
+                  updateGraphics({ tireSprayEnabled: !graphics.tireSprayEnabled })
+                }
+                testId="toggle-tire-spray"
+              />
+
+              {/* Render Scale */}
+              <div className="space-y-1 pt-0.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white/75">Render Scale</span>
+                  <span className="font-mono text-sky-300 font-bold">
+                    {graphics.renderScale.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={2.0}
+                  step={0.05}
+                  value={graphics.renderScale}
+                  onChange={(e) =>
+                    updateGraphics({ renderScale: parseFloat(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+                <div className="flex justify-between text-[9px] text-white/40">
+                  <span>0.75× Perf</span>
+                  <span>1.0× Native</span>
+                  <span>2.0× Super</span>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
         {tab === 'spawn' && (
           <>
             <div className="space-y-2">
@@ -336,7 +800,7 @@ export function WorldStudioDrawer() {
                 <span>Active Vehicles</span>
                 <span data-testid="entity-count" className="text-amber-300">{entities.length}</span>
               </div>
-              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-amber-400/50">
                 {entities.map((ent) => (
                   <div
                     key={ent.id}

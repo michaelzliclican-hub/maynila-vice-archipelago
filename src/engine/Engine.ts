@@ -3,11 +3,14 @@ import { PostProcessing, WebGPURenderer } from 'three/webgpu';
 import {
   blendColor,
   clamp,
+  convertToTexture,
   dot,
   float,
   fract,
+  length,
   max,
   metalness,
+  min,
   mix,
   mrt,
   normalView,
@@ -17,9 +20,11 @@ import {
   renderOutput,
   roughness,
   screenCoordinate,
+  screenSize,
   screenUV,
   smoothstep,
   uniform,
+  uv,
   vec2,
   vec3,
   vec4,
@@ -29,13 +34,19 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { AudioEngine } from '@/audio/AudioEngine';
 import { InputManager } from './InputManager';
 import {
+  GRAPHICS_PRESETS,
+  loadGraphicsSettings,
+  sanitizeGraphicsSettings,
+  saveGraphicsSettings,
   type EngineCommand,
   type EntitySummary,
   type GameMode,
+  type GraphicsSettings,
   type MinimapBlip,
   type RendererBackend,
   type VehicleType,
@@ -44,6 +55,8 @@ import {
   VEHICLE_LABELS,
 } from './types';
 import { AtmosphereSystem } from '@/rendering/AtmosphereSystem';
+import { ShadowCascadeSystem } from '@/rendering/ShadowCascadeSystem';
+import { StreetLightPool } from '@/rendering/StreetLightPool';
 import { createProceduralTexturePack, type ProceduralTexturePack } from '@/rendering/proceduralTextures';
 import { createMaterialRegistry, type MaterialRegistry } from '@/rendering/tslMaterials';
 import { buildCity, type BuiltCity } from '@/world/CityBuilder';
@@ -62,18 +75,26 @@ export class MaynilaEngine {
   private readonly canvas: HTMLCanvasElement;
   private renderer!: AnyRenderer;
   private rendererBackend: RendererBackend = 'webgpu';
+  private graphics: GraphicsSettings = loadGraphicsSettings();
   private postProcessing: PostProcessing | null = null;
+  private postDisposables: Array<{ dispose?: () => void }> = [];
+  private postStructKey = '';
   private postBloomStrength: { value: number } | null = null;
   private postSsrOpacity: { value: number } | null = null;
   private postNightUniform: { value: number } | null = null;
   private postRainUniform: { value: number } | null = null;
   private postSunsetUniform: { value: number } | null = null;
+  private postSpeedBlurUniform: { value: number } | null = null;
+  private postDofFocusUniform: { value: number } | null = null;
+  private postDofApertureUniform: { value: number } | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private world!: RAPIER.World;
   private textures!: ProceduralTexturePack;
   private materials!: MaterialRegistry;
   private atmosphere!: AtmosphereSystem;
+  private shadowCascades!: ShadowCascadeSystem;
+  private streetLights!: StreetLightPool;
   private layout!: CityLayout;
   private city!: BuiltCity;
   private player!: PlayerController;
@@ -81,6 +102,8 @@ export class MaynilaEngine {
   private input!: InputManager;
   private audio = new AudioEngine();
   private vehicles: DrivableVehicle[] = [];
+  private readonly tmpSunDir = new THREE.Vector3();
+  private readonly tmpSunColor = new THREE.Color();
 
   private gameMode: GameMode = 'play';
   private simPaused = false;
@@ -110,6 +133,12 @@ export class MaynilaEngine {
     if (this.disposed) return;
 
     store.updateFromEngine({ loadingStage: 'Initializing WebGPU / TSL renderer...' });
+    this.graphics = loadGraphicsSettings();
+    const initialPixelRatio = THREE.MathUtils.clamp(
+      Math.min(window.devicePixelRatio || 1, 2) * this.graphics.renderScale,
+      0.5,
+      2.0,
+    );
     let useNodeMaterials = false;
 
     // Modern Three.js WebGPURenderer (built-in WGSL + WebGL2 fallback)
@@ -119,7 +148,7 @@ export class MaynilaEngine {
         antialias: true,
         powerPreference: 'high-performance',
       });
-      wgpu.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      wgpu.setPixelRatio(initialPixelRatio);
       wgpu.setSize(window.innerWidth, window.innerHeight, false);
       wgpu.shadowMap.enabled = true;
       wgpu.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -143,7 +172,7 @@ export class MaynilaEngine {
         antialias: true,
         powerPreference: 'high-performance',
       });
-      gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      gl.setPixelRatio(initialPixelRatio);
       gl.setSize(window.innerWidth, window.innerHeight, false);
       gl.shadowMap.enabled = true;
       gl.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -169,10 +198,18 @@ export class MaynilaEngine {
     this.textures = createProceduralTexturePack();
     this.materials = createMaterialRegistry(this.textures, useNodeMaterials);
     this.atmosphere = new AtmosphereSystem(this.scene, this.renderer);
+    this.shadowCascades = new ShadowCascadeSystem(this.scene, this.graphics);
+    this.atmosphere.setExternalShadowCascades(true);
+    this.atmosphere.setLensFlareEnabled(this.graphics.lensFlareEnabled);
 
     this.layout = generateCityLayout(2026);
     this.city = buildCity(this.layout, this.world, this.materials, this.textures);
     this.scene.add(this.city.group);
+    this.streetLights = new StreetLightPool(
+      this.scene,
+      this.layout.streetLamps,
+      this.graphics.streetLightPoolSize,
+    );
 
     store.updateFromEngine({ loadingStage: 'Spawning Jeepneys, Tricycles & Baywalk traffic...' });
     this.spawnInitialVehicles();
@@ -188,6 +225,7 @@ export class MaynilaEngine {
     );
 
     this.traffic = new TrafficSystem(this.scene, this.layout, this.textures, 18);
+    this.applyEntityGraphicsSettings();
 
     this.input = new InputManager(this.canvas, {
       onToggleStudio: () => {
@@ -235,6 +273,7 @@ export class MaynilaEngine {
         timeOfDay: this.timeOfDay,
         weather: this.weather,
         rainIntensity: this.rainIntensity,
+        graphics: { ...this.graphics },
         playerPos: {
           x: this.player.position.x,
           y: this.player.position.y,
@@ -259,7 +298,7 @@ export class MaynilaEngine {
       layout: this.layout,
     };
 
-    // Initial atmosphere pass so frame 1 is photorealistic immediately
+    // Initial atmosphere, CSM cascades, streetlamp pool & shader pass so frame 1 is photorealistic immediately
     const initialAtmo = this.atmosphere.update(
       0,
       this.timeOfDay,
@@ -267,17 +306,34 @@ export class MaynilaEngine {
       this.rainIntensity,
       this.player.position,
       this.camera.position,
+      this.camera,
     );
+    this.shadowCascades.update(
+      this.player.position,
+      this.atmosphere.getSunLightDirection(),
+      this.atmosphere.getSunColor(),
+      this.atmosphere.getSunIntensity(),
+    );
+    this.streetLights.update(
+      this.player.position,
+      initialAtmo.nightFactor,
+      initialAtmo.rainIntensity,
+      0,
+    );
+    const initialCloud = this.atmosphere.getCloudShadowParams();
     this.materials.updateUniforms({
       time: 0,
       rainIntensity: initialAtmo.rainIntensity,
       nightFactor: initialAtmo.nightFactor,
-      sunDir: new THREE.Vector3(
+      sunDir: this.tmpSunDir.set(
         initialAtmo.sunDirection.x,
         initialAtmo.sunDirection.y,
         initialAtmo.sunDirection.z,
       ),
-      sunColor: new THREE.Color(initialAtmo.sunColor),
+      sunColor: this.tmpSunColor.set(initialAtmo.sunColor),
+      cloudShadowsEnabled: this.graphics.cloudShadowsEnabled,
+      cloudOffset: { x: initialCloud.offsetX, z: initialCloud.offsetZ },
+      cloudShadowStrength: initialCloud.strength,
     });
 
     useGameStore.getState().updateFromEngine({
@@ -287,6 +343,7 @@ export class MaynilaEngine {
       timeOfDay: this.timeOfDay,
       weather: this.weather,
       rainIntensity: this.rainIntensity,
+      graphics: { ...this.graphics },
     });
     this.syncUIState();
 
@@ -321,94 +378,273 @@ export class MaynilaEngine {
     });
   }
 
-  private setupPostProcessing(): void {
-    if (!(this.renderer instanceof WebGPURenderer) || this.rendererBackend !== 'webgpu') {
+  private applyRenderScale(): void {
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scaled = THREE.MathUtils.clamp(baseDpr * this.graphics.renderScale, 0.5, 2.0);
+    this.renderer.setPixelRatio(scaled);
+  }
+
+  private applyEntityGraphicsSettings(): void {
+    for (const v of this.vehicles) {
+      v.setHeadlightShadowsEnabled?.(this.graphics.headlightShadows);
+      v.setContactShadowVisible?.(this.graphics.contactShadows);
+    }
+    this.traffic?.setContactShadowsVisible?.(this.graphics.contactShadows);
+    this.player?.setContactShadowVisible?.(this.graphics.contactShadows);
+  }
+
+  private getPostStructureKey(g: GraphicsSettings): string {
+    return `${g.gtaoEnabled ? 1 : 0}|${g.ssrEnabled ? 1 : 0}|${g.antiAliasing}|${g.dofEnabled ? 1 : 0}|${g.motionBlurEnabled ? 1 : 0}`;
+  }
+
+  private applyGraphicsSettings(nextRaw: Partial<GraphicsSettings>, isFullPreset: boolean): void {
+    const prev = this.graphics;
+    const next = sanitizeGraphicsSettings(isFullPreset ? nextRaw : { ...prev, ...nextRaw });
+    this.graphics = next;
+    saveGraphicsSettings(next);
+    useGameStore.getState().updateFromEngine({ graphics: { ...next } });
+
+    if (Math.abs(next.renderScale - prev.renderScale) > 1e-4) {
+      this.applyRenderScale();
+      this.handleResize();
+    }
+
+    this.shadowCascades?.applySettings(next);
+    this.streetLights?.setPoolSize(next.streetLightPoolSize);
+    this.atmosphere?.setLensFlareEnabled(next.lensFlareEnabled);
+    this.applyEntityGraphicsSettings();
+
+    const nextStructKey = this.getPostStructureKey(next);
+    if (nextStructKey !== this.postStructKey) {
+      this.setupPostProcessing();
+    } else {
+      if (this.postDofFocusUniform) {
+        this.postDofFocusUniform.value = next.dofFocusDistance;
+      }
+      if (this.postSpeedBlurUniform && !next.motionBlurEnabled) {
+        this.postSpeedBlurUniform.value = 0;
+      }
+    }
+  }
+
+  private disposePostProcessing(): void {
+    if (this.postProcessing) {
+      this.postProcessing.dispose();
       this.postProcessing = null;
+    }
+    for (const item of this.postDisposables) {
+      try {
+        item.dispose?.();
+      } catch {
+        // ignore partial disposal
+      }
+    }
+    this.postDisposables.length = 0;
+    this.postBloomStrength = null;
+    this.postSsrOpacity = null;
+    this.postNightUniform = null;
+    this.postRainUniform = null;
+    this.postSunsetUniform = null;
+    this.postSpeedBlurUniform = null;
+    this.postDofFocusUniform = null;
+    this.postDofApertureUniform = null;
+    this.postStructKey = '';
+  }
+
+  private setupPostProcessing(): void {
+    this.disposePostProcessing();
+
+    if (!(this.renderer instanceof WebGPURenderer) || this.rendererBackend !== 'webgpu') {
       return;
     }
 
+    // Guarantee every geometry in the scene has valid vertex normals before MRT builds
+    this.ensureSceneGeometryNormals();
+
     try {
+      const g = this.graphics;
       const post = new PostProcessing(this.renderer);
 
       const scenePass = pass(this.scene, this.camera);
+      this.postDisposables.push(scenePass as unknown as { dispose?: () => void });
 
-      // Compute smart SSR reflectivity mask in the MRT pass:
-      // Non-PBR materials (sky dome, sun, sprites, rain) have roughness === 0 -> skipped by SSR!
-      // Glossy wet asphalt puddles, ocean, clearcoat car paint, and CBD glass reflect crisply!
-      const isPbrSurface = smoothstep(float(0.004), float(0.012), roughness);
-      const smoothDielectric = smoothstep(float(0.32), float(0.04), roughness)
-        .mul(isPbrSurface)
-        .mul(0.84);
-      const metallicReflect = metalness.mul(smoothstep(float(0.62), float(0.05), roughness));
-      const ssrReflectivity = max(metallicReflect, smoothDielectric);
+      // Configure minimal MRT needed for active effects so Low/Medium presets avoid unused MRT bandwidth
+      if (g.ssrEnabled) {
+        // Non-PBR materials (sky dome, sun, sprites, rain) have roughness === 0 -> skipped by SSR!
+        // Glossy wet asphalt puddles, ocean, clearcoat car paint, and CBD glass reflect crisply!
+        const isPbrSurface = smoothstep(float(0.004), float(0.012), roughness);
+        const smoothDielectric = smoothstep(float(0.32), float(0.04), roughness)
+          .mul(isPbrSurface)
+          .mul(0.84);
+        const metallicReflect = metalness.mul(smoothstep(float(0.62), float(0.05), roughness));
+        const ssrReflectivity = max(metallicReflect, smoothDielectric);
 
-      scenePass.setMRT(
-        mrt({
-          output,
-          normal: normalView,
-          metalness: ssrReflectivity,
-          roughness,
-        }),
-      );
+        scenePass.setMRT(
+          mrt({
+            output,
+            normal: normalView,
+            metalness: ssrReflectivity,
+            roughness,
+          }),
+        );
+      } else if (g.gtaoEnabled) {
+        scenePass.setMRT(
+          mrt({
+            output,
+            normal: normalView,
+          }),
+        );
+      }
 
       const scenePassColor = scenePass.getTextureNode('output');
-      const scenePassNormal = scenePass.getTextureNode('normal');
       const scenePassDepth = scenePass.getTextureNode('depth');
-      const scenePassMetalness = scenePass.getTextureNode('metalness');
 
-      // 1. GTAO + Edge-Preserving Denoise (tuned to 8 samples + denoise for crisp occlusion & high CBD/Monsoon FPS)
-      const aoPass = ao(scenePassDepth, scenePassNormal, this.camera);
-      aoPass.resolutionScale = 0.5;
-      aoPass.radius.value = 0.65;
-      aoPass.thickness.value = 1.25;
-      aoPass.distanceExponent.value = 1.4;
-      aoPass.scale.value = 1.12;
-      aoPass.samples.value = 8;
+      // 1. Optional GTAO + Edge-Preserving Denoise
+      let colorAfterAO: ReturnType<typeof vec4> | typeof scenePassColor = scenePassColor;
+      if (g.gtaoEnabled) {
+        const scenePassNormal = scenePass.getTextureNode('normal');
+        const aoPass = ao(scenePassDepth, scenePassNormal, this.camera);
+        aoPass.resolutionScale = 0.5;
+        aoPass.radius.value = 0.65;
+        aoPass.thickness.value = 1.25;
+        aoPass.distanceExponent.value = 1.4;
+        aoPass.scale.value = 1.12;
+        aoPass.samples.value = 8;
 
-      const denoisePass = denoise(
-        aoPass.getTextureNode(),
-        scenePassDepth,
-        scenePassNormal,
-        this.camera,
-      );
-      denoisePass.radius.value = 4.0;
-      denoisePass.lumaPhi.value = 5.0;
-      denoisePass.depthPhi.value = 5.0;
-      denoisePass.normalPhi.value = 5.0;
+        const denoisePass = denoise(
+          aoPass.getTextureNode(),
+          scenePassDepth,
+          scenePassNormal,
+          this.camera,
+        );
+        denoisePass.radius.value = 4.0;
+        denoisePass.lumaPhi.value = 5.0;
+        denoisePass.depthPhi.value = 5.0;
+        denoisePass.normalPhi.value = 5.0;
 
-      const aoFactor = mix(float(0.36), float(1.0), clamp(denoisePass.r, float(0), float(1)));
-      const colorWithAO = vec4(scenePassColor.rgb.mul(aoFactor), float(1.0));
+        this.postDisposables.push(
+          aoPass as unknown as { dispose?: () => void },
+          denoisePass as unknown as { dispose?: () => void },
+        );
 
-      // 2. Live Screen-Space Reflections (wet monsoon puddles, ocean, glossy car clearcoat, glass towers)
-      const ssrPass = ssr(
-        scenePassColor,
-        scenePassDepth,
-        scenePassNormal,
-        scenePassMetalness,
-        this.camera,
-      );
-      ssrPass.resolutionScale = 0.5;
-      ssrPass.maxDistance.value = 24;
-      ssrPass.thickness.value = 0.35;
-      ssrPass.opacity.value = 0.72;
+        const aoFactor = mix(float(0.36), float(1.0), clamp(denoisePass.r, float(0), float(1)));
+        colorAfterAO = vec4(scenePassColor.rgb.mul(aoFactor), float(1.0));
+      }
 
-      const colorWithSSR = blendColor(colorWithAO, ssrPass);
+      // 2. Optional Live Screen-Space Reflections (wet monsoon puddles, ocean, car clearcoat, CBD glass)
+      let colorAfterSSR: ReturnType<typeof vec4> | typeof scenePassColor | ReturnType<typeof blendColor> =
+        colorAfterAO;
+      let ssrOpacityRef: { value: number } | null = null;
+      if (g.ssrEnabled) {
+        const scenePassNormal = scenePass.getTextureNode('normal');
+        const scenePassMetalness = scenePass.getTextureNode('metalness');
+        const ssrPass = ssr(
+          scenePassColor,
+          scenePassDepth,
+          scenePassNormal,
+          scenePassMetalness,
+          this.camera,
+        );
+        ssrPass.resolutionScale = 0.5;
+        ssrPass.maxDistance.value = 24;
+        ssrPass.thickness.value = 0.35;
+        ssrPass.opacity.value = 0.72;
+        this.postDisposables.push(ssrPass as unknown as { dispose?: () => void });
+        ssrOpacityRef = ssrPass.opacity;
+        colorAfterSSR = blendColor(colorAfterAO, ssrPass);
+      }
 
       // 3. Subtle HDR Bloom (headlights, billboards, neon windows, streetlamps, Manila Bay sun glitter)
-      const bloomPass = bloom(colorWithSSR, 0.22, 0.42, 0.94);
+      // Hue-preserving HDR peak clamp prevents extreme GGX clearcoat/glass sun specular fireflies from
+      // exploding into a blinding halo while keeping headlights, neon, and sunset sky glow lush!
+      const safeBloomRgb = max(colorAfterSSR.rgb, vec3(0.0));
+      const hdrPeak = max(safeBloomRgb.r, max(safeBloomRgb.g, safeBloomRgb.b));
+      const clampedPeak = min(hdrPeak, float(2.25));
+      const bloomInputRgb = safeBloomRgb.mul(clampedPeak.div(max(hdrPeak, float(0.0001))));
+      const bloomPass = bloom(
+        vec4(bloomInputRgb, float(1.0)),
+        Math.max(0, g.bloomStrength * 0.45),
+        0.42,
+        1.05,
+      );
       bloomPass.smoothWidth.value = 0.26;
-      const hdrComposite = vec4(colorWithSSR.rgb.add(bloomPass.rgb), float(1.0));
+      this.postDisposables.push(bloomPass as unknown as { dispose?: () => void });
+      let hdrNode: ReturnType<typeof vec4> | ReturnType<typeof dof> = vec4(
+        colorAfterSSR.rgb.add(bloomPass.rgb),
+        float(1.0),
+      );
 
-      // 4. ACES Filmic Tone Mapping + Linear->sRGB via renderOutput()
-      const tonemapped = renderOutput(hdrComposite);
+      // 4. Optional Toggleable Cinematic Depth of Field (defaults OFF while driving!)
+      let dofFocusUniform: { value: number } | null = null;
+      let dofApertureUniform: { value: number } | null = null;
+      if (g.dofEnabled) {
+        const uDofFocus = uniform(g.dofFocusDistance);
+        const uDofAperture = uniform(0.00024);
+        const dofNode = dof(
+          hdrNode,
+          scenePass.getViewZNode(),
+          uDofFocus,
+          uDofAperture,
+          float(0.014),
+        );
+        this.postDisposables.push(
+          dofNode as unknown as { dispose?: () => void },
+          (dofNode as unknown as { textureNode?: { dispose?: () => void } }).textureNode ?? {},
+        );
+        hdrNode = dofNode;
+        dofFocusUniform = uDofFocus;
+        dofApertureUniform = uDofAperture;
+      }
 
-      // 5. GTA 5 Photographic Filmic Color Grading (rich sunlit highlights, natural contrast, cool-slate shadow lift)
+      // 5. Optional Subtle Speed-Only Peripheral Radial Motion Blur (strictly 0.0 below 60 km/h!)
+      let speedBlurUniform: { value: number } | null = null;
+      if (g.motionBlurEnabled) {
+        const uSpeedBlur = uniform(0);
+        const blurTex = convertToTexture(hdrNode);
+        this.postDisposables.push(blurTex as unknown as { dispose?: () => void });
+
+        const blurUv = blurTex.uvNode || uv();
+        const rawOffset = blurUv.sub(vec2(0.5, 0.48));
+        // Favor horizontal peripheral streaking (side palms/curbs/buildings) and fade cleanly at extreme borders
+        // so the top/bottom viewport edges never smear!
+        const toEdge = vec2(rawOffset.x, rawOffset.y.mul(0.65));
+        const radialDist = length(toEdge);
+        const borderFadeX = smoothstep(float(0.0), float(0.05), blurUv.x).mul(
+          smoothstep(float(1.0), float(0.95), blurUv.x),
+        );
+        const borderFadeY = smoothstep(float(0.0), float(0.1), blurUv.y).mul(
+          smoothstep(float(1.0), float(0.9), blurUv.y),
+        );
+        const edgeMask = smoothstep(float(0.24), float(0.66), radialDist)
+          .mul(borderFadeX)
+          .mul(borderFadeY);
+        const streakVec = toEdge.mul(edgeMask.mul(uSpeedBlur).mul(0.028));
+
+        const sampleStreak = (t: number) =>
+          blurTex.sample(
+            clamp(blurUv.sub(streakVec.mul(t)), vec2(0.002, 0.002), vec2(0.998, 0.998)),
+          );
+        const blurredRgb = sampleStreak(0.0)
+          .rgb.mul(0.26)
+          .add(sampleStreak(0.2).rgb.mul(0.21))
+          .add(sampleStreak(0.4).rgb.mul(0.18))
+          .add(sampleStreak(0.6).rgb.mul(0.14))
+          .add(sampleStreak(0.8).rgb.mul(0.12))
+          .add(sampleStreak(1.0).rgb.mul(0.09));
+
+        hdrNode = vec4(blurredRgb, float(1.0));
+        speedBlurUniform = uSpeedBlur;
+      }
+
+      // 6. ACES Filmic Tone Mapping + Linear->sRGB via renderOutput()
+      const tonemapped = renderOutput(hdrNode);
+
+      // 7. GTA 5 Photographic Filmic Color Grading (rich sunlit highlights, natural contrast, cool-slate shadow lift)
       const uPostNight = uniform(0);
       const uPostRain = uniform(0);
       const uPostSunset = uniform(0.85);
 
       const baseRgb = clamp(tonemapped.rgb, float(0), float(1));
-      // Gentle S-curve photographic contrast (punchy Los Santos / Metro Manila dynamic range, zero haze)
       const sCurve = baseRgb.mul(baseRgb).mul(vec3(3.0).sub(baseRgb.mul(2.0)));
       const contrastCol = mix(baseRgb, sCurve, float(0.14));
 
@@ -416,11 +652,9 @@ export class MaynilaEngine {
       const shadowMask = pow(float(1.0).sub(luma), float(2.2));
       const highlightMask = pow(luma, float(1.8));
 
-      // Subtle cool-slate shadow lift (prevents muddy/greenish blacks)
       const shadowLift = vec3(0.01, 0.016, 0.026).mul(
         mix(float(1.0), float(0.65), uPostNight),
       );
-      // Warm sunlit golden highlight bias in clear day/sunset, neutral-cool in monsoon
       const warmHighTint = mix(
         vec3(1.032, 1.006, 0.962),
         vec3(0.985, 1.005, 1.03),
@@ -433,7 +667,6 @@ export class MaynilaEngine {
         mix(vec3(1.0), warmHighTint.mul(sunsetBoost), highlightMask),
       );
 
-      // Natural photographic saturation balance
       const gradeLuma = dot(tintedRgb, vec3(0.2126, 0.7152, 0.0722));
       const satAmount = mix(
         mix(float(1.08), float(0.97), uPostRain),
@@ -442,11 +675,63 @@ export class MaynilaEngine {
       );
       const saturatedRgb = mix(vec3(gradeLuma), tintedRgb, satAmount);
 
-      // Subtle photographic lens vignette (8% corner framing) + exact pixel-space Interleaved Gradient Noise
-      // (Jimenez 2014) triangular debanding dither — eliminates 8-bit sky/fog banding with ZERO grid pattern!
+      // Subtle photographic lens vignette (8% corner framing) before AA; IGN debanding dither runs AFTER AA/CAS
+      // so sharpening never amplifies 1-LSB dither into sky grain!
       const centeredUv = screenUV.sub(0.5);
       const vigDist = dot(centeredUv, centeredUv);
       const vignette = clamp(float(1.0).sub(vigDist.mul(0.32)), float(0.88), float(1.0));
+      const gradedRgb = clamp(saturatedRgb.mul(vignette), float(0), float(1));
+
+      // 8. Anti-Aliasing Stage:
+      // - 'traa': Supersampled FXAA + Luma-Clamped Contrast-Adaptive Sharpening (CAS) with low-contrast
+      //   noise-floor gate so smooth night skies stay silky-clean while mullions/wires/crosswalks stay razor-sharp!
+      // - 'fxaa': Classic fast sRGB FXAA
+      // - 'off': Direct graded sRGB output
+      const gradedVec4 = vec4(gradedRgb, float(1.0));
+      let aaRgb: ReturnType<typeof clamp> | ReturnType<typeof vec3> = gradedRgb;
+
+      if (g.antiAliasing === 'fxaa') {
+        const fxaaOut = fxaa(gradedVec4);
+        this.postDisposables.push(
+          fxaaOut as unknown as { dispose?: () => void },
+          (fxaaOut as unknown as { textureNode?: { dispose?: () => void } }).textureNode ?? {},
+        );
+        aaRgb = fxaaOut.rgb;
+      } else if (g.antiAliasing === 'traa') {
+        const fxaaOut = fxaa(gradedVec4);
+        const aaTex = convertToTexture(fxaaOut);
+        this.postDisposables.push(
+          fxaaOut as unknown as { dispose?: () => void },
+          (fxaaOut as unknown as { textureNode?: { dispose?: () => void } }).textureNode ?? {},
+          aaTex as unknown as { dispose?: () => void },
+        );
+
+        const aaUv = aaTex.uvNode || uv();
+        const texel = vec2(1.0, 1.0).div(max(screenSize, vec2(1.0, 1.0)));
+        const uvMin = vec2(0.001, 0.001);
+        const uvMax = vec2(0.999, 0.999);
+        const c = aaTex.sample(aaUv).rgb;
+        const n = aaTex.sample(clamp(aaUv.add(vec2(0.0, texel.y)), uvMin, uvMax)).rgb;
+        const s = aaTex.sample(clamp(aaUv.sub(vec2(0.0, texel.y)), uvMin, uvMax)).rgb;
+        const e = aaTex.sample(clamp(aaUv.add(vec2(texel.x, 0.0)), uvMin, uvMax)).rgb;
+        const w = aaTex.sample(clamp(aaUv.sub(vec2(texel.x, 0.0)), uvMin, uvMax)).rgb;
+
+        const minCol = min(c, min(min(n, s), min(e, w)));
+        const maxCol = max(c, max(max(n, s), max(e, w)));
+        const avgNeighbors = n.add(s).add(e).add(w).mul(0.25);
+        const localContrast = dot(maxCol.sub(minCol), vec3(0.299, 0.587, 0.114));
+        // Gate CAS strictly off on flat/smooth sky & fog gradients (localContrast < 0.03)
+        const detailGate = smoothstep(float(0.03), float(0.09), localContrast);
+        const casWeight = mix(
+          float(0.3),
+          float(0.06),
+          smoothstep(float(0.16), float(0.55), localContrast),
+        ).mul(detailGate);
+        aaRgb = clamp(c.add(c.sub(avgNeighbors).mul(casWeight)), minCol, maxCol);
+      }
+
+      // 9. Final pixel-space Interleaved Gradient Noise (Jimenez 2014) triangular debanding dither
+      // Applied AFTER FXAA/CAS so dark night skies stay silky-smooth with zero banding and zero amplified grid!
       const ignA = fract(
         float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))),
       );
@@ -455,33 +740,28 @@ export class MaynilaEngine {
           fract(dot(screenCoordinate.xy.add(vec2(17.0, 59.0)), vec2(0.06711056, 0.00583715))),
         ),
       );
-      const ditherNoise = ignA.sub(ignB).mul(0.75 / 255.0);
-      const gradedRgb = clamp(
-        saturatedRgb.mul(vignette).add(vec3(ditherNoise, ditherNoise, ditherNoise)),
-        float(0),
-        float(1),
+      const ditherNoise = ignA.sub(ignB).mul(0.55 / 255.0);
+      const finalOutput = vec4(
+        clamp(aaRgb.add(vec3(ditherNoise, ditherNoise, ditherNoise)), float(0), float(1)),
+        float(1.0),
       );
 
-      // 6. FXAA Anti-Aliasing on sRGB graded image (requires outputColorTransform = false)
-      const aaOutput = fxaa(vec4(gradedRgb, float(1.0)));
-
       post.outputColorTransform = false;
-      post.outputNode = aaOutput;
+      post.outputNode = finalOutput;
 
       this.postProcessing = post;
+      this.postStructKey = this.getPostStructureKey(g);
       this.postBloomStrength = bloomPass.strength;
-      this.postSsrOpacity = ssrPass.opacity;
+      this.postSsrOpacity = ssrOpacityRef;
       this.postNightUniform = uPostNight;
       this.postRainUniform = uPostRain;
       this.postSunsetUniform = uPostSunset;
+      this.postSpeedBlurUniform = speedBlurUniform;
+      this.postDofFocusUniform = dofFocusUniform;
+      this.postDofApertureUniform = dofApertureUniform;
     } catch {
       // Graceful fallback to direct renderer.render() if PostProcessing fails to construct
-      this.postProcessing = null;
-      this.postBloomStrength = null;
-      this.postSsrOpacity = null;
-      this.postNightUniform = null;
-      this.postRainUniform = null;
-      this.postSunsetUniform = null;
+      this.disposePostProcessing();
     }
   }
 
@@ -553,7 +833,10 @@ export class MaynilaEngine {
       scene: this.scene,
       textures: this.textures,
     });
+    vehicle.setHeadlightShadowsEnabled?.(this.graphics.headlightShadows);
+    vehicle.setContactShadowVisible?.(this.graphics.contactShadows);
     this.vehicles.push(vehicle);
+    this.ensureSceneGeometryNormals();
     return vehicle;
   }
 
@@ -739,6 +1022,26 @@ export class MaynilaEngine {
         this.syncUIState();
         return;
       }
+      case 'SET_GRAPHICS_PRESET': {
+        const prev = { ...this.graphics };
+        const presetSettings = GRAPHICS_PRESETS[cmd.preset] ?? GRAPHICS_PRESETS.ultra;
+        this.applyGraphicsSettings(presetSettings, true);
+        store.showToast(
+          `Graphics: ${cmd.preset === 'ultra' ? 'ULTRA-MAX' : cmd.preset.toUpperCase()}`,
+        );
+        return {
+          undo: { type: 'SET_GRAPHICS_SETTINGS', settings: prev },
+          summary: `Graphics → ${cmd.preset}`,
+        };
+      }
+      case 'SET_GRAPHICS_SETTINGS': {
+        const prev = { ...this.graphics };
+        this.applyGraphicsSettings(cmd.settings, false);
+        return {
+          undo: { type: 'SET_GRAPHICS_SETTINGS', settings: prev },
+          summary: 'Updated graphics settings',
+        };
+      }
       case 'RESET_WORLD': {
         while (this.vehicles.length > 0) {
           const v = this.vehicles.pop();
@@ -746,6 +1049,8 @@ export class MaynilaEngine {
           v?.dispose();
         }
         this.spawnInitialVehicles();
+        this.applyEntityGraphicsSettings();
+        this.ensureSceneGeometryNormals();
         this.applyWeatherPreset('sunset', 0);
         this.player.teleport(
           new THREE.Vector3(
@@ -831,7 +1136,7 @@ export class MaynilaEngine {
       this.fpsFrames = 0;
     }
 
-    // Update atmosphere & shader uniforms every frame
+    // Update atmosphere, CSM shadow cascades, dynamic streetlamp pool & shader uniforms every frame
     const focusTarget = this.gameMode === 'studio' ? this.camera.position : this.player.position;
     const atmo = this.atmosphere.update(
       rawDt,
@@ -840,25 +1145,40 @@ export class MaynilaEngine {
       this.rainIntensity,
       focusTarget,
       this.camera.position,
+      this.camera,
     );
 
     if (this.atmosphere.thunderPulse) {
       this.audio.playThunder();
     }
 
+    this.shadowCascades.update(
+      focusTarget,
+      this.atmosphere.getSunLightDirection(),
+      this.atmosphere.getSunColor(),
+      this.atmosphere.getSunIntensity(),
+    );
+    this.streetLights.update(focusTarget, atmo.nightFactor, atmo.rainIntensity, rawDt);
+
+    const cloudParams = this.atmosphere.getCloudShadowParams();
     this.materials.updateUniforms({
       time: this.elapsed,
       rainIntensity: atmo.rainIntensity,
       nightFactor: atmo.nightFactor,
-      sunDir: new THREE.Vector3(atmo.sunDirection.x, atmo.sunDirection.y, atmo.sunDirection.z),
-      sunColor: new THREE.Color(atmo.sunColor),
+      sunDir: this.tmpSunDir.set(atmo.sunDirection.x, atmo.sunDirection.y, atmo.sunDirection.z),
+      sunColor: this.tmpSunColor.set(atmo.sunColor),
+      cloudShadowsEnabled: this.graphics.cloudShadowsEnabled,
+      cloudOffset: { x: cloudParams.offsetX, z: cloudParams.offsetZ },
+      cloudShadowStrength: cloudParams.strength,
     });
 
-    // Dynamically tune exposure & WebGPU PostProcessing uniforms to match time-of-day & monsoon wetness
+    // Dynamically tune exposure & WebGPU PostProcessing uniforms to match time-of-day, wetness, speed & graphics settings
     this.renderer.toneMappingExposure = 1.12 + atmo.nightFactor * 0.1 + atmo.rainIntensity * 0.04;
     if (this.postBloomStrength) {
+      const bloomScale = this.graphics.bloomStrength / 0.52;
       this.postBloomStrength.value =
-        0.16 + atmo.sunsetFactor * 0.1 + atmo.nightFactor * 0.16 + atmo.rainIntensity * 0.04;
+        (0.16 + atmo.sunsetFactor * 0.1 + atmo.nightFactor * 0.16 + atmo.rainIntensity * 0.04) *
+        bloomScale;
     }
     if (this.postSsrOpacity) {
       this.postSsrOpacity.value = 0.58 + atmo.rainIntensity * 0.28 + atmo.nightFactor * 0.12;
@@ -866,6 +1186,24 @@ export class MaynilaEngine {
     if (this.postNightUniform) this.postNightUniform.value = atmo.nightFactor;
     if (this.postRainUniform) this.postRainUniform.value = atmo.rainIntensity;
     if (this.postSunsetUniform) this.postSunsetUniform.value = atmo.sunsetFactor;
+    if (this.postDofFocusUniform) this.postDofFocusUniform.value = this.graphics.dofFocusDistance;
+
+    const currentSpeedKmh = this.player.activeVehicle?.getSpeedKmh() ?? 0;
+    if (this.postSpeedBlurUniform) {
+      if (this.graphics.motionBlurEnabled && currentSpeedKmh > 60) {
+        const t = THREE.MathUtils.clamp((currentSpeedKmh - 60) / (145 - 60), 0, 1);
+        this.postSpeedBlurUniform.value = t * t * (3 - 2 * t);
+      } else {
+        this.postSpeedBlurUniform.value = 0;
+      }
+    }
+
+    const activeThrottle =
+      this.gameMode === 'play' && this.player.activeVehicle
+        ? this.input.isDown('KeyW') || this.input.isDown('ArrowUp')
+          ? 1
+          : 0
+        : 0;
 
     // Fixed-timestep physics & gameplay update
     this.accumulator += rawDt;
@@ -913,6 +1251,20 @@ export class MaynilaEngine {
       this.input.endFrame();
     }
 
+    // Smooth per-frame vehicle FX (Monsoon rear-tire water-spray rooster tails + exhaust wisps)
+    if (!this.simPaused) {
+      for (const v of this.vehicles) {
+        const isActive = v === this.player.activeVehicle;
+        v.updateFx?.(
+          rawDt,
+          atmo.rainIntensity,
+          this.graphics.tireSprayEnabled,
+          isActive,
+          isActive ? activeThrottle : 0,
+        );
+      }
+    }
+
     this.audio.update({
       inVehicle: Boolean(this.player.activeVehicle),
       vehicleType: this.player.activeVehicle?.type ?? null,
@@ -926,8 +1278,7 @@ export class MaynilaEngine {
         this.postProcessing.render();
       } catch {
         // Runtime fallback if PostProcessing shader compilation or target fails on a GPU
-        this.postProcessing.dispose();
-        this.postProcessing = null;
+        this.disposePostProcessing();
         this.renderer.render(this.scene, this.camera);
       }
     } else {
@@ -1009,13 +1360,14 @@ export class MaynilaEngine {
     window.removeEventListener('resize', this.handleResize);
     commandBus.setHandler(null);
     useGameStore.getState().setSnapshotGetter(null);
-    this.postProcessing?.dispose();
-    this.postProcessing = null;
+    this.disposePostProcessing();
     this.input?.dispose();
     this.player?.dispose();
     this.audio.dispose();
     this.traffic?.dispose();
     for (const v of this.vehicles) v.dispose();
+    this.streetLights?.dispose();
+    this.shadowCascades?.dispose();
     this.city?.dispose();
     this.atmosphere?.dispose();
     this.materials?.dispose();

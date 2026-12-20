@@ -47,6 +47,8 @@ interface SharedVehicleTextures {
   lensFlare: THREE.CanvasTexture | null;
   gritAlbedo: THREE.CanvasTexture | null;
   plateTex: THREE.CanvasTexture | null;
+  contactShadow: THREE.CanvasTexture | null;
+  mistPuff: THREE.CanvasTexture | null;
 }
 
 let cachedTextures: SharedVehicleTextures | null = null;
@@ -309,6 +311,54 @@ function getSharedVehicleTextures(): SharedVehicleTextures {
     plateTex.needsUpdate = true;
   }
 
+  // 7. Procedural soft elliptical contact AO decal texture (dark charcoal center -> 0.0 alpha edge)
+  let contactShadow: THREE.CanvasTexture | null = null;
+  const aoPair = createCanvas(256, 256);
+  if (aoPair) {
+    const [c, ctx] = aoPair;
+    ctx.clearRect(0, 0, 256, 256);
+    const rad = ctx.createRadialGradient(128, 128, 8, 128, 128, 122);
+    rad.addColorStop(0.0, 'rgba(8, 10, 14, 0.96)');
+    rad.addColorStop(0.36, 'rgba(9, 11, 15, 0.82)');
+    rad.addColorStop(0.62, 'rgba(11, 13, 18, 0.44)');
+    rad.addColorStop(0.84, 'rgba(13, 15, 20, 0.12)');
+    rad.addColorStop(1.0, 'rgba(13, 15, 20, 0.0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 256, 256);
+    contactShadow = new THREE.CanvasTexture(c);
+    contactShadow.colorSpace = THREE.SRGBColorSpace;
+    contactShadow.needsUpdate = true;
+  }
+
+  // 8. Procedural soft wispy mist/spray billboard particle texture (zero hard box borders)
+  let mistPuff: THREE.CanvasTexture | null = null;
+  const mistPair = createCanvas(128, 128);
+  if (mistPair) {
+    const [c, ctx] = mistPair;
+    ctx.clearRect(0, 0, 128, 128);
+    const lobes: Array<[number, number, number, number]> = [
+      [64, 64, 52, 0.62],
+      [50, 56, 36, 0.42],
+      [78, 58, 34, 0.38],
+      [58, 76, 35, 0.36],
+      [72, 72, 30, 0.34],
+    ];
+    for (const [lx, ly, lr, alpha] of lobes) {
+      const g = ctx.createRadialGradient(lx, ly, 2, lx, ly, lr);
+      g.addColorStop(0.0, `rgba(255, 255, 255, ${alpha})`);
+      g.addColorStop(0.45, `rgba(246, 250, 255, ${(alpha * 0.48).toFixed(3)})`);
+      g.addColorStop(0.82, `rgba(235, 242, 250, ${(alpha * 0.1).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(235, 242, 250, 0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    mistPuff = new THREE.CanvasTexture(c);
+    mistPuff.colorSpace = THREE.SRGBColorSpace;
+    mistPuff.needsUpdate = true;
+  }
+
   cachedTextures = {
     tireBump,
     tireRoughness,
@@ -319,8 +369,53 @@ function getSharedVehicleTextures(): SharedVehicleTextures {
     lensFlare,
     gritAlbedo,
     plateTex,
+    contactShadow,
+    mistPuff,
   };
   return cachedTextures;
+}
+
+/** Shared cached procedural soft elliptical contact AO texture (Node/Vitest-safe). */
+export function getSharedContactShadowTexture(): THREE.CanvasTexture | null {
+  return getSharedVehicleTextures().contactShadow;
+}
+
+/** Shared cached procedural soft mist/spray billboard texture (Node/Vitest-safe). */
+export function getSharedMistTexture(): THREE.CanvasTexture | null {
+  return getSharedVehicleTextures().mistPuff;
+}
+
+/**
+ * Creates a ground-hugging soft elliptical contact AO decal quad with valid upward vertex normals,
+ * depthWrite: false, and polygonOffset to eliminate z-fighting on roads/sidewalks/pier planks.
+ */
+export function createContactShadowMesh(
+  width: number,
+  length: number,
+  opacity = 0.68,
+): THREE.Mesh {
+  const tex = getSharedContactShadowTexture();
+  const geo = new THREE.PlaneGeometry(width, length);
+  geo.rotateX(-Math.PI * 0.5);
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshBasicMaterial({
+    color: '#0a0d12',
+    map: tex ?? undefined,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 1;
+  mesh.userData.baseOpacity = opacity;
+  return mesh;
 }
 
 // ---------------------------------------------------------------------------
@@ -409,10 +504,20 @@ function attachVehicleSpotLights(
   setHeadlightBeam: (intensity: number, active: boolean, singleBeamOnly?: boolean) => void;
 } {
   const spots: THREE.SpotLight[] = [];
-  for (const cfg of configs) {
-    // Realistic automotive low-beam falloff (decay 1.45) — illuminates 30-40m of wet asphalt without blowing out overhead signs
-    const spot = new THREE.SpotLight(cfg.color, 0, cfg.distance, cfg.angle, cfg.penumbra, 1.45);
+  for (let i = 0; i < configs.length; i++) {
+    const cfg = configs[i];
+    // Realistic automotive low-beam falloff (decay 1.35) — throws crisp pools 35-55m down wet asphalt while staying clear of 7m overhead signs
+    const spot = new THREE.SpotLight(cfg.color, 0, cfg.distance, cfg.angle, cfg.penumbra, 1.35);
     spot.castShadow = false;
+    // Configure primary forward headlight SpotLight with crisp, low-overhead 512x512 shadow frustum
+    if (i === 0) {
+      spot.shadow.mapSize.set(512, 512);
+      spot.shadow.camera.near = 1.2;
+      spot.shadow.camera.far = 60;
+      spot.shadow.bias = -0.0008;
+      spot.shadow.normalBias = 0.03;
+      spot.shadow.radius = 2.0;
+    }
     spot.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
     spot.visible = false;
 
@@ -1443,9 +1548,9 @@ export function createVehicleRig(
     attachHeadlightFlare(root, 0.69, 0.52, 2.74, 1.05, 0.68, glowMaterials, shared.lensFlare, '#FFEEC2');
 
     if (enableSpotLights) {
+      // Single centered primary shadow-capable low-beam SpotLight (long forward throw & wide boulevard sweep)
       const beamRig = attachVehicleSpotLights(root, [
-        { pos: [-0.68, 0.62, 2.78], target: [-1.4, -2.2, 18.5], color: '#ffefc4', distance: 50, angle: 0.36, penumbra: 0.66 },
-        { pos: [0.68, 0.62, 2.78], target: [1.4, -2.2, 18.5], color: '#ffefc4', distance: 50, angle: 0.36, penumbra: 0.66 },
+        { pos: [0, 0.68, 2.86], target: [0, -0.75, 29.0], color: '#ffefc4', distance: 60, angle: 0.56, penumbra: 0.66 },
       ]);
       headlightSpots = beamRig.spots;
       setHeadlightBeam = beamRig.setHeadlightBeam;
@@ -1659,7 +1764,7 @@ export function createVehicleRig(
 
     if (enableSpotLights) {
       const beamRig = attachVehicleSpotLights(root, [
-        { pos: [-0.56, 0.68, 1.05], target: [-0.3, -2.0, 16.5], color: '#ffefc4', distance: 44, angle: 0.38, penumbra: 0.68 },
+        { pos: [-0.56, 0.68, 1.08], target: [-0.2, -0.65, 26.0], color: '#ffefc4', distance: 54, angle: 0.54, penumbra: 0.68 },
       ]);
       headlightSpots = beamRig.spots;
       setHeadlightBeam = beamRig.setHeadlightBeam;
@@ -2161,10 +2266,10 @@ export function createVehicleRig(
     }
 
     if (enableSpotLights) {
-      // Tight low-beam pitch (-10 deg center, 19.5 deg half-angle) stays cleanly below 7m overhead highway gantries
+      // Single centered primary shadow-capable Xenon low-beam SpotLight aimed 28m down-road
+      // Casts long dramatic headlight pools & moving vehicle/pole/palm shadows across wet asphalt without gantry blowout
       const beamRig = attachVehicleSpotLights(root, [
-        { pos: [-0.66, 0.52, 2.34], target: [-1.5, -2.2, 18.0], color: '#f2f7ff', distance: 56, angle: 0.34, penumbra: 0.65 },
-        { pos: [0.66, 0.52, 2.34], target: [1.5, -2.2, 18.0], color: '#f2f7ff', distance: 56, angle: 0.34, penumbra: 0.65 },
+        { pos: [0, 0.58, 2.38], target: [0, -0.75, 28.5], color: '#f2f7ff', distance: 62, angle: 0.55, penumbra: 0.66 },
       ]);
       headlightSpots = beamRig.spots;
       setHeadlightBeam = beamRig.setHeadlightBeam;
@@ -2248,6 +2353,11 @@ export function createVehicleRig(
       });
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
+      if (headlightSpots) {
+        for (const sp of headlightSpots) {
+          sp.shadow.map?.dispose();
+        }
+      }
     },
   };
 }

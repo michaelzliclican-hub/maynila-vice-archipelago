@@ -1,18 +1,22 @@
 import { create } from 'zustand';
 import { CommandBus } from '@/engine/CommandBus';
-import type {
-  CameraPreset,
-  CommandRecord,
-  DistrictId,
-  EngineCommand,
-  EntitySummary,
-  GameMode,
-  MinimapBlip,
-  RendererBackend,
-  Vec3,
-  VehicleType,
-  WeatherPreset,
-  WorldSnapshot,
+import {
+  GRAPHICS_PRESETS,
+  loadGraphicsSettings,
+  sanitizeGraphicsSettings,
+  type CameraPreset,
+  type CommandRecord,
+  type DistrictId,
+  type EngineCommand,
+  type EntitySummary,
+  type GameMode,
+  type GraphicsSettings,
+  type MinimapBlip,
+  type RendererBackend,
+  type Vec3,
+  type VehicleType,
+  type WeatherPreset,
+  type WorldSnapshot,
 } from '@/engine/types';
 
 export const commandBus = new CommandBus();
@@ -47,6 +51,7 @@ export interface GameUIState {
   commandHistory: CommandRecord[];
   toastMessage: string | null;
   studioOpen: boolean;
+  graphics: GraphicsSettings;
 
   dispatch: (cmd: EngineCommand) => void;
   undo: () => void;
@@ -90,9 +95,17 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   commandHistory: [],
   toastMessage: null,
   studioOpen: false,
+  graphics: loadGraphicsSettings(),
   getSnapshot: null,
 
   dispatch: (cmd) => {
+    if (cmd.type === 'SET_GRAPHICS_PRESET') {
+      const next = GRAPHICS_PRESETS[cmd.preset] ?? GRAPHICS_PRESETS.ultra;
+      set({ graphics: { ...next } });
+    } else if (cmd.type === 'SET_GRAPHICS_SETTINGS') {
+      const merged = sanitizeGraphicsSettings({ ...get().graphics, ...cmd.settings });
+      set({ graphics: merged });
+    }
     commandBus.dispatch(cmd);
     set({ commandHistory: commandBus.getHistory(12) });
   },

@@ -10,6 +10,247 @@ export type CameraPreset = 'chase' | 'far' | 'hood' | 'orbit';
 
 export type RendererBackend = 'webgpu' | 'webgl2' | 'webgl';
 
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
+
+export type AntiAliasingMode = 'traa' | 'fxaa' | 'off';
+
+export interface GraphicsSettings {
+  preset: GraphicsPreset;
+  shadowResolution: 1024 | 2048 | 4096;
+  shadowCascades: 1 | 2 | 3;
+  shadowDistance: number;
+  headlightShadows: boolean;
+  streetLightPoolSize: number;
+  contactShadows: boolean;
+  ssrEnabled: boolean;
+  gtaoEnabled: boolean;
+  antiAliasing: AntiAliasingMode;
+  bloomStrength: number;
+  motionBlurEnabled: boolean;
+  dofEnabled: boolean;
+  dofFocusDistance: number;
+  lensFlareEnabled: boolean;
+  cloudShadowsEnabled: boolean;
+  tireSprayEnabled: boolean;
+  renderScale: number;
+}
+
+export const GRAPHICS_STORAGE_KEY = 'maynila_graphics_settings_v1';
+
+export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsSettings> = {
+  low: {
+    preset: 'low',
+    shadowResolution: 1024,
+    shadowCascades: 1,
+    shadowDistance: 120,
+    headlightShadows: false,
+    streetLightPoolSize: 0,
+    contactShadows: true,
+    ssrEnabled: false,
+    gtaoEnabled: false,
+    antiAliasing: 'off',
+    bloomStrength: 0.2,
+    motionBlurEnabled: false,
+    dofEnabled: false,
+    dofFocusDistance: 16,
+    lensFlareEnabled: false,
+    cloudShadowsEnabled: false,
+    tireSprayEnabled: false,
+    renderScale: 0.85,
+  },
+  medium: {
+    preset: 'medium',
+    shadowResolution: 2048,
+    shadowCascades: 2,
+    shadowDistance: 190,
+    headlightShadows: false,
+    streetLightPoolSize: 3,
+    contactShadows: true,
+    ssrEnabled: false,
+    gtaoEnabled: true,
+    antiAliasing: 'fxaa',
+    bloomStrength: 0.35,
+    motionBlurEnabled: false,
+    dofEnabled: false,
+    dofFocusDistance: 16,
+    lensFlareEnabled: true,
+    cloudShadowsEnabled: true,
+    tireSprayEnabled: true,
+    renderScale: 1.0,
+  },
+  high: {
+    preset: 'high',
+    shadowResolution: 2048,
+    shadowCascades: 3,
+    shadowDistance: 250,
+    headlightShadows: true,
+    streetLightPoolSize: 4,
+    contactShadows: true,
+    ssrEnabled: true,
+    gtaoEnabled: true,
+    antiAliasing: 'fxaa',
+    bloomStrength: 0.45,
+    motionBlurEnabled: true,
+    dofEnabled: false,
+    dofFocusDistance: 16,
+    lensFlareEnabled: true,
+    cloudShadowsEnabled: true,
+    tireSprayEnabled: true,
+    renderScale: 1.25,
+  },
+  ultra: {
+    preset: 'ultra',
+    shadowResolution: 4096,
+    shadowCascades: 3,
+    shadowDistance: 300,
+    headlightShadows: true,
+    streetLightPoolSize: 6,
+    contactShadows: true,
+    ssrEnabled: true,
+    gtaoEnabled: true,
+    antiAliasing: 'traa',
+    bloomStrength: 0.52,
+    motionBlurEnabled: true,
+    dofEnabled: false,
+    dofFocusDistance: 16,
+    lensFlareEnabled: true,
+    cloudShadowsEnabled: true,
+    tireSprayEnabled: true,
+    renderScale: 1.5,
+  },
+};
+
+export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = GRAPHICS_PRESETS.ultra;
+
+const VALID_GRAPHICS_PRESETS = new Set<GraphicsPreset>(['low', 'medium', 'high', 'ultra']);
+const VALID_AA_MODES = new Set<AntiAliasingMode>(['traa', 'fxaa', 'off']);
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function clampShadowResolution(value: unknown, fallback: 1024 | 2048 | 4096): 1024 | 2048 | 4096 {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  if (value <= 1536) return 1024;
+  if (value <= 3072) return 2048;
+  return 4096;
+}
+
+function clampShadowCascades(value: unknown, fallback: 1 | 2 | 3): 1 | 2 | 3 {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const rounded = Math.max(1, Math.min(3, Math.round(value)));
+  return rounded as 1 | 2 | 3;
+}
+
+function sanitizeBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+export function sanitizeGraphicsSettings(raw: unknown): GraphicsSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_GRAPHICS_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const preset: GraphicsPreset =
+    typeof obj.preset === 'string' && VALID_GRAPHICS_PRESETS.has(obj.preset as GraphicsPreset)
+      ? (obj.preset as GraphicsPreset)
+      : DEFAULT_GRAPHICS_SETTINGS.preset;
+  const antiAliasing: AntiAliasingMode =
+    typeof obj.antiAliasing === 'string' && VALID_AA_MODES.has(obj.antiAliasing as AntiAliasingMode)
+      ? (obj.antiAliasing as AntiAliasingMode)
+      : DEFAULT_GRAPHICS_SETTINGS.antiAliasing;
+
+  return {
+    preset,
+    shadowResolution: clampShadowResolution(
+      obj.shadowResolution,
+      DEFAULT_GRAPHICS_SETTINGS.shadowResolution,
+    ),
+    shadowCascades: clampShadowCascades(
+      obj.shadowCascades,
+      DEFAULT_GRAPHICS_SETTINGS.shadowCascades,
+    ),
+    shadowDistance: clampNumber(
+      obj.shadowDistance,
+      80,
+      350,
+      DEFAULT_GRAPHICS_SETTINGS.shadowDistance,
+    ),
+    headlightShadows: sanitizeBool(obj.headlightShadows, DEFAULT_GRAPHICS_SETTINGS.headlightShadows),
+    streetLightPoolSize: Math.round(
+      clampNumber(obj.streetLightPoolSize, 0, 6, DEFAULT_GRAPHICS_SETTINGS.streetLightPoolSize),
+    ),
+    contactShadows: sanitizeBool(obj.contactShadows, DEFAULT_GRAPHICS_SETTINGS.contactShadows),
+    ssrEnabled: sanitizeBool(obj.ssrEnabled, DEFAULT_GRAPHICS_SETTINGS.ssrEnabled),
+    gtaoEnabled: sanitizeBool(obj.gtaoEnabled, DEFAULT_GRAPHICS_SETTINGS.gtaoEnabled),
+    antiAliasing,
+    bloomStrength: clampNumber(obj.bloomStrength, 0, 1.2, DEFAULT_GRAPHICS_SETTINGS.bloomStrength),
+    motionBlurEnabled: sanitizeBool(
+      obj.motionBlurEnabled,
+      DEFAULT_GRAPHICS_SETTINGS.motionBlurEnabled,
+    ),
+    dofEnabled: sanitizeBool(obj.dofEnabled, DEFAULT_GRAPHICS_SETTINGS.dofEnabled),
+    dofFocusDistance: clampNumber(
+      obj.dofFocusDistance,
+      3,
+      120,
+      DEFAULT_GRAPHICS_SETTINGS.dofFocusDistance,
+    ),
+    lensFlareEnabled: sanitizeBool(obj.lensFlareEnabled, DEFAULT_GRAPHICS_SETTINGS.lensFlareEnabled),
+    cloudShadowsEnabled: sanitizeBool(
+      obj.cloudShadowsEnabled,
+      DEFAULT_GRAPHICS_SETTINGS.cloudShadowsEnabled,
+    ),
+    tireSprayEnabled: sanitizeBool(obj.tireSprayEnabled, DEFAULT_GRAPHICS_SETTINGS.tireSprayEnabled),
+    renderScale: clampNumber(obj.renderScale, 0.75, 2.0, DEFAULT_GRAPHICS_SETTINGS.renderScale),
+  };
+}
+
+function getSafeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    if (typeof window === 'undefined') {
+      const desc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+      if (!desc || typeof desc.get === 'function') {
+        return null;
+      }
+    }
+    if (typeof localStorage === 'undefined') return null;
+    if (typeof localStorage.getItem !== 'function' || typeof localStorage.setItem !== 'function') {
+      return null;
+    }
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function loadGraphicsSettings(): GraphicsSettings {
+  const storage = getSafeStorage();
+  if (!storage) {
+    return { ...DEFAULT_GRAPHICS_SETTINGS };
+  }
+  try {
+    const raw = storage.getItem(GRAPHICS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GRAPHICS_SETTINGS };
+    const parsed: unknown = JSON.parse(raw);
+    return sanitizeGraphicsSettings(parsed);
+  } catch {
+    return { ...DEFAULT_GRAPHICS_SETTINGS };
+  }
+}
+
+export function saveGraphicsSettings(settings: GraphicsSettings): void {
+  const storage = getSafeStorage();
+  if (!storage) return;
+  try {
+    const sanitized = sanitizeGraphicsSettings(settings);
+    storage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota or restricted-context errors
+  }
+}
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -128,6 +369,14 @@ export type EngineCommand =
     }
   | {
       type: 'RESET_WORLD';
+    }
+  | {
+      type: 'SET_GRAPHICS_PRESET';
+      preset: GraphicsPreset;
+    }
+  | {
+      type: 'SET_GRAPHICS_SETTINGS';
+      settings: Partial<GraphicsSettings>;
     };
 
 export interface CommandRecord {

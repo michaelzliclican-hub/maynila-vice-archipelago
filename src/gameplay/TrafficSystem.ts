@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import type { MinimapBlip, VehicleType } from '@/engine/types';
 import type { CityLayout, RoadNode } from '@/world/CityLayout';
 import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
-import { createVehicleRig, type VehicleRig } from './VehicleFactory';
+import { createContactShadowMesh, createVehicleRig, type VehicleRig } from './VehicleFactory';
 
 interface TrafficAgent {
   id: string;
   type: VehicleType;
   rig: VehicleRig;
+  contactShadow: THREE.Mesh;
   currentNode: RoadNode;
   targetNode: RoadNode;
   position: THREE.Vector3;
@@ -22,6 +23,7 @@ export class TrafficSystem {
   private readonly nodeMap = new Map<string, RoadNode>();
   private readonly group = new THREE.Group();
   private readonly scene: THREE.Scene;
+  private contactShadowsVisible = true;
 
   constructor(
     scene: THREE.Scene,
@@ -56,6 +58,18 @@ export class TrafficSystem {
       const dz = targetNode.z - startNode.z;
       const yaw = Math.atan2(dx, dz);
 
+      const aoDims =
+        type === 'jeepney'
+          ? { w: 2.7, l: 6.05, opacity: 0.7 }
+          : type === 'tricycle'
+            ? { w: 2.3, l: 2.9, opacity: 0.6 }
+            : { w: 2.6, l: 5.05, opacity: 0.66 };
+      const contactShadow = createContactShadowMesh(aoDims.w, aoDims.l, aoDims.opacity);
+      // Positioned cleanly at world y = 0.105 (right above both 0.08 N-S & 0.09 E-W roads)
+      contactShadow.position.set(0, 0.105 - pos.y, 0);
+      contactShadow.visible = this.contactShadowsVisible;
+      rig.root.add(contactShadow);
+
       rig.root.position.copy(pos);
       rig.root.rotation.y = yaw;
       this.group.add(rig.root);
@@ -65,6 +79,7 @@ export class TrafficSystem {
         id: `ai-${i}`,
         type,
         rig,
+        contactShadow,
         currentNode: startNode,
         targetNode,
         position: pos,
@@ -140,6 +155,14 @@ export class TrafficSystem {
       // Subtle headlight/taillight glow
       a.rig.headLightsMat.emissiveIntensity = 0.5 + nightFactor * 2.5;
       a.rig.brakeLightsMat.emissiveIntensity = blocked ? 2.8 : 0.45 + nightFactor * 0.8;
+    }
+  }
+
+  /** Toggle under-vehicle contact AO decals across all AI traffic agents. */
+  setContactShadowsVisible(visible: boolean): void {
+    this.contactShadowsVisible = visible;
+    for (const a of this.agents) {
+      a.contactShadow.visible = visible;
     }
   }
 

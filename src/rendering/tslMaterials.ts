@@ -12,6 +12,7 @@ import {
   float,
   floor,
   fract,
+  length,
   max,
   min,
   mix,
@@ -49,6 +50,9 @@ export interface MaterialRegistry {
     nightFactor: number;
     sunDir: THREE.Vector3;
     sunColor: THREE.Color;
+    cloudShadowsEnabled?: boolean;
+    cloudOffset?: { x: number; z: number };
+    cloudShadowStrength?: number;
   }) => void;
   dispose: () => void;
 }
@@ -96,6 +100,8 @@ export function createMaterialRegistry(
       const uSunset = uniform(0.85);
       const uSunDir = uniform(new THREE.Vector3(-0.85, 0.25, 0.2).normalize());
       const uSunColor = uniform(new THREE.Color('#ffad5e'));
+      const uCloudOffset = uniform(new THREE.Vector2(0, 0));
+      const uCloudStrength = uniform(0);
 
       const sunDirN = normalize(uSunDir);
       const viewDirW = normalize(cameraPosition.sub(positionWorld));
@@ -130,6 +136,72 @@ export function createMaterialRegistry(
         const g2 = sin(px.mul(41.1).sub(pz.mul(31.3)).add(1.7)).mul(cos(px.mul(27.9).add(pz.mul(43.3))));
         return g1.mul(0.6).add(g2.mul(0.4));
       };
+
+      // Helper: Drifting low-frequency 3D cloud-shadow dapple attenuation in [minAtten, 1.0]
+      const cloudShadowDapple = (
+        px: ReturnType<typeof float>,
+        pz: ReturnType<typeof float>,
+        minAtten: number,
+      ) => {
+        const cx = px.add(uCloudOffset.x);
+        const cz = pz.add(uCloudOffset.y);
+        const c1 = organicNoise2D(cx, cz, 0.0115);
+        const c2 = organicNoise2D(cx.mul(1.18).add(42.3), cz.mul(1.18).sub(27.8), 0.024);
+        const cloudField = c1.mul(0.64).add(c2.mul(0.36));
+        const cloudMask = smoothstep(float(0.45), float(0.73), cloudField);
+        return mix(float(1.0), float(minAtten), cloudMask.mul(uCloudStrength));
+      };
+
+      // Helper: Single spatially tiled layer of expanding concentric raindrop ripple rings
+      const puddleRaindropLayer = (
+        px: ReturnType<typeof float>,
+        pz: ReturnType<typeof float>,
+        tileScale: number,
+        freq: number,
+        offX: number,
+        offZ: number,
+        seed: number,
+      ) => {
+        const scaled = vec2(px.add(offX), pz.add(offZ)).mul(tileScale);
+        const cell = floor(scaled);
+        const local = fract(scaled);
+
+        const h1 = fract(sin(dot(cell, vec2(127.1, 311.7)).add(seed)).mul(43758.5453));
+        const h2 = fract(sin(dot(cell, vec2(269.5, 183.3)).add(seed * 1.73)).mul(28461.7321));
+        const h3 = fract(sin(dot(cell, vec2(419.2, 371.9)).add(seed * 2.41)).mul(19341.173));
+
+        const center = vec2(h1.mul(0.5).add(0.25), h2.mul(0.5).add(0.25));
+        const age = fract(uTime.mul(freq).add(h3));
+        const ringRadius = age.mul(0.37);
+
+        const diff = local.sub(center);
+        const dist = length(diff);
+        const dWave = dist.sub(ringRadius);
+
+        const waveEnv = smoothstep(float(0.14), float(0.0), abs(dWave));
+        const lifeFade = smoothstep(float(0.0), float(0.1), age).mul(
+          pow(float(1.0).sub(age), float(1.7)),
+        );
+        const cellFade = smoothstep(float(0.46), float(0.26), dist);
+        const amp = waveEnv.mul(lifeFade).mul(cellFade);
+
+        const slope = cos(dWave.mul(36.0)).mul(amp);
+        const safeDir = diff.div(max(dist, float(0.004)));
+        const crest = smoothstep(float(0.07), float(0.0), abs(dWave))
+          .mul(sin(dWave.mul(36.0)).mul(0.5).add(0.5))
+          .mul(lifeFade)
+          .mul(cellFade);
+
+        return {
+          gx: safeDir.x.mul(slope),
+          gz: safeDir.y.mul(slope),
+          crest,
+        };
+      };
+
+      // Ripple activity: strictly 0 when dry (<=0.15), glass-calm in post-rain Neon Night (0.25),
+      // and richly rippling in heavy Monsoon storms (0.6-1.0)!
+      const rippleActivity = pow(smoothstep(float(0.15), float(0.85), uRain), float(2.1));
 
       // -----------------------------------------------------------------------
       // 1. Dark Weathered Metro Manila Asphalt + Live SSR Wet Monsoon Puddles
@@ -171,17 +243,33 @@ export function createMaterialRegistry(
         float(1),
       ).mul(rainActive);
 
-      // Animated high-frequency raindrop micro-ripples inside puddles
-      const ripA = sin(rx.mul(15.5).add(rz.mul(10.2)).sub(uTime.mul(11.0)))
-        .mul(cos(rz.mul(16.8).sub(rx.mul(9.7)).sub(uTime.mul(9.4))));
-      const ripB = sin(rx.mul(26.3).sub(rz.mul(21.1)).add(uTime.mul(14.2)))
-        .mul(cos(rz.mul(24.7).add(rx.mul(18.4)).sub(uTime.mul(12.0))));
-      const ripGradX = ripA.mul(0.6).add(ripB.mul(0.4));
-      const ripGradZ = cos(rx.mul(17.1).sub(rz.mul(13.4)).add(uTime.mul(10.5)))
-        .mul(sin(rz.mul(19.3).add(rx.mul(11.7)).sub(uTime.mul(12.2))));
-      const puddleRipple = clamp(ripGradX.mul(0.5).add(0.5), float(0), float(1))
+      // Animated 4-layer spatially staggered expanding concentric raindrop ripples inside puddles
+      const drop1 = puddleRaindropLayer(rx, rz, 1.32, 0.94, 0.0, 0.0, 1.3);
+      const drop2 = puddleRaindropLayer(rx, rz, 1.76, 1.18, 3.7, 7.1, 5.9);
+      const drop3 = puddleRaindropLayer(rx, rz, 2.28, 1.42, -5.2, 2.9, 11.7);
+      const drop4 = puddleRaindropLayer(rx, rz, 2.96, 1.66, 8.4, -6.3, 19.1);
+
+      const ripGradX = drop1.gx
+        .mul(0.36)
+        .add(drop2.gx.mul(0.3))
+        .add(drop3.gx.mul(0.2))
+        .add(drop4.gx.mul(0.14));
+      const ripGradZ = drop1.gz
+        .mul(0.36)
+        .add(drop2.gz.mul(0.3))
+        .add(drop3.gz.mul(0.2))
+        .add(drop4.gz.mul(0.14));
+      const puddleRippleCrest = clamp(
+        drop1.crest
+          .mul(0.85)
+          .add(drop2.crest.mul(0.75))
+          .add(drop3.crest.mul(0.6))
+          .add(drop4.crest.mul(0.45)),
+        float(0),
+        float(1),
+      )
         .mul(puddleMask)
-        .mul(uRain);
+        .mul(rippleActivity);
 
       // Authentic dark weathered Metro Manila asphalt (#22262c - #2d323b)
       const dryDark = color('#22262c');
@@ -200,16 +288,17 @@ export function createMaterialRegistry(
       );
       const meniscusDark = mix(dampWetColor, dampWetColor.mul(0.72), puddleMeniscus.mul(0.8));
       const puddleBaseColor = mix(meniscusDark, color('#0d1219'), puddleMask.mul(0.82));
-      const roadAlbedoFinal = puddleBaseColor.add(
-        vec3(microGrain, microGrain, microGrain).mul(float(1).sub(puddleMask.mul(0.9))),
-      );
+      const roadCloudAtten = cloudShadowDapple(rx, rz, 0.78);
+      const roadAlbedoFinal = puddleBaseColor
+        .add(vec3(microGrain, microGrain, microGrain).mul(float(1).sub(puddleMask.mul(0.9))))
+        .mul(roadCloudAtten);
 
-      // World-space PBR normal mapping on asphalt, flattened to glassy mirror + ripples inside puddles
+      // World-space PBR normal mapping on asphalt, flattened to glassy mirror + concentric ripples inside puddles
       const asphaltMapN = asphaltNormalTex
         ? texture(asphaltNormalTex, roadUv).rgb.mul(2.0).sub(1.0)
         : vec3(0, 0, 1);
       const bumpStrength = float(0.68).mul(float(1).sub(puddleMask.mul(0.96)));
-      const ripPerturb = float(0.022).mul(puddleMask).mul(uRain);
+      const ripPerturb = float(0.082).mul(puddleMask).mul(rippleActivity);
       const roadWorldN = normalize(
         vec3(
           asphaltMapN.x.mul(bumpStrength).add(ripGradX.mul(ripPerturb)),
@@ -225,7 +314,7 @@ export function createMaterialRegistry(
       const dampRough = mix(dryRough, float(0.145), wetFactor);
       roadMat.colorNode = roadAlbedoFinal;
       roadMat.roughnessNode = clamp(
-        mix(dampRough, float(0.04).add(puddleRipple.mul(0.022)), puddleMask),
+        mix(dampRough, float(0.04).add(puddleRippleCrest.mul(0.018)), puddleMask),
         float(0.04),
         float(0.95),
       );
@@ -235,7 +324,7 @@ export function createMaterialRegistry(
         puddleMask,
       );
 
-      // Wet-asphalt grazing Fresnel sky sheen + tight sun glint (amplifies Monsoon & Neon Night road gleam!)
+      // Wet-asphalt grazing Fresnel sky sheen + tight sun glint + subtle water-surface ripple glint
       const roadHalf = normalize(sunDirN.add(viewDirW));
       const roadSpecTight = pow(max(dot(roadWorldN, roadHalf), float(0)), float(140));
       const roadNdv = clamp(dot(roadWorldN, viewDirW), float(0), float(1));
@@ -249,10 +338,20 @@ export function createMaterialRegistry(
         .mul(wetFresnel.mul(mix(float(0.22), float(0.46), puddleMask)).add(puddleMask.mul(0.045)))
         .mul(wetFactor);
 
+      const rippleSheenTint = mix(color('#8aa8c2'), color('#5b7796'), uNight);
+      const rippleSheen = rippleSheenTint
+        .mul(puddleRippleCrest.mul(0.052).mul(wetFresnel.mul(0.7).add(0.3)));
+
       roadMat.emissiveNode = wetFilmSheen.add(
         uSunColor
-          .mul(roadSpecTight.mul(0.7).mul(float(1).sub(uNight.mul(0.7))).mul(float(1).sub(uRain.mul(0.4))))
-          .add(color('#bfd6e8').mul(puddleRipple.mul(0.032)))
+          .mul(
+            roadSpecTight
+              .mul(0.7)
+              .mul(roadCloudAtten)
+              .mul(float(1).sub(uNight.mul(0.7)))
+              .mul(float(1).sub(uRain.mul(0.4))),
+          )
+          .add(rippleSheen)
           .mul(puddleMask),
       );
 
@@ -381,7 +480,8 @@ export function createMaterialRegistry(
         clamp(uNight.mul(0.65).add(uRain.mul(0.25)), float(0), float(1)),
       );
 
-      oceanMat.colorNode = mix(seaBody, foamColor, totalFoam.mul(0.92));
+      const oceanCloudAtten = cloudShadowDapple(ox, oz, 0.8);
+      oceanMat.colorNode = mix(seaBody, foamColor, totalFoam.mul(0.92)).mul(oceanCloudAtten);
       // Low roughness (~0.085) enables sharp live PMREM sky Fresnel + live SSR reflections!
       oceanMat.roughnessNode = mix(
         mix(float(0.085), float(0.14), waterFresnel),
@@ -390,7 +490,7 @@ export function createMaterialRegistry(
       );
       oceanMat.metalnessNode = mix(float(0.08), float(0.02), totalFoam);
       oceanMat.emissiveNode = subsurfaceScatter
-        .add(sunPathGlow)
+        .add(sunPathGlow.mul(oceanCloudAtten))
         .add(moonPathGlow)
         .mul(float(1).sub(totalFoam.mul(0.82)))
         .add(foamColor.mul(totalFoam.mul(0.08).mul(float(1).sub(uNight.mul(0.7)))));
@@ -693,13 +793,24 @@ export function createMaterialRegistry(
       promCol = mix(promCol, promCol.mul(0.62), uRain.mul(0.48));
       promCol = mix(promCol, color('#303842'), promPuddle.mul(0.5));
 
-      promenadeMaterial.colorNode = promCol.add(vec3(stoneMicro, stoneMicro, stoneMicro));
+      const promDrop1 = puddleRaindropLayer(px, pz, 1.55, 1.05, 2.1, -4.4, 23.7);
+      const promDrop2 = puddleRaindropLayer(px, pz, 2.4, 1.38, -6.3, 5.8, 31.3);
+      const promRipX = promDrop1.gx.mul(0.58).add(promDrop2.gx.mul(0.42));
+      const promRipZ = promDrop1.gz.mul(0.58).add(promDrop2.gz.mul(0.42));
+      const promRipCrest = clamp(promDrop1.crest.mul(0.75).add(promDrop2.crest.mul(0.6)), float(0), float(1))
+        .mul(promPuddle)
+        .mul(rippleActivity);
+
+      const promCloudAtten = cloudShadowDapple(px, pz, 0.79);
+      promenadeMaterial.colorNode = promCol
+        .add(vec3(stoneMicro, stoneMicro, stoneMicro))
+        .mul(promCloudAtten);
 
       const concRoughVal = concRoughTex ? texture(concRoughTex, promUv).r : float(0.82);
       promenadeMaterial.roughnessNode = clamp(
         mix(
           mix(concRoughVal.add(paverJoint.mul(0.1)), float(0.32), uRain.mul(0.75)),
-          float(0.045),
+          float(0.045).add(promRipCrest.mul(0.014)),
           promPuddle,
         ),
         float(0.04),
@@ -710,12 +821,23 @@ export function createMaterialRegistry(
         float(0.38),
         promPuddle,
       );
+      promenadeMaterial.emissiveNode = color('#8aa6be').mul(promRipCrest.mul(0.032));
 
+      const promRipPerturb = float(0.072).mul(promPuddle).mul(rippleActivity);
       if (concNormalTex) {
         const concN = texture(concNormalTex, promUv).rgb.mul(2.0).sub(1.0);
         const concStrength = float(0.55).mul(float(1).sub(promPuddle.mul(0.95)));
         const promWorldN = normalize(
-          vec3(concN.x.mul(concStrength), max(concN.z, float(0.25)), concN.y.mul(concStrength)),
+          vec3(
+            concN.x.mul(concStrength).add(promRipX.mul(promRipPerturb)),
+            max(concN.z, float(0.25)),
+            concN.y.mul(concStrength).add(promRipZ.mul(promRipPerturb)),
+          ),
+        );
+        promenadeMaterial.normalNode = worldNormalToView(promWorldN);
+      } else {
+        const promWorldN = normalize(
+          vec3(promRipX.mul(promRipPerturb), float(1.0), promRipZ.mul(promRipPerturb)),
         );
         promenadeMaterial.normalNode = worldNormalToView(promWorldN);
       }
@@ -739,7 +861,10 @@ export function createMaterialRegistry(
       groundCol = mix(groundCol, color('#756d5d'), baySandBlend.mul(0.46));
       groundCol = mix(groundCol, groundCol.mul(0.64), uRain.mul(0.45));
 
-      groundMaterial.colorNode = groundCol.add(vec3(turfGrain, turfGrain, turfGrain));
+      const groundCloudAtten = cloudShadowDapple(gx, gz, 0.78);
+      groundMaterial.colorNode = groundCol
+        .add(vec3(turfGrain, turfGrain, turfGrain))
+        .mul(groundCloudAtten);
       groundMaterial.roughnessNode = mix(float(0.92), float(0.42), uRain.mul(0.72));
       groundMaterial.metalnessNode = mix(float(0.02), float(0.12), uRain);
 
@@ -775,7 +900,16 @@ export function createMaterialRegistry(
         oldTownWallMaterial,
         lampBulbMaterial,
         festoonBulbMaterial,
-        updateUniforms: ({ time, rainIntensity, nightFactor, sunDir, sunColor }) => {
+        updateUniforms: ({
+          time,
+          rainIntensity,
+          nightFactor,
+          sunDir,
+          sunColor,
+          cloudShadowsEnabled,
+          cloudOffset,
+          cloudShadowStrength,
+        }) => {
           uTime.value = time;
           uRain.value = rainIntensity;
           uNight.value = nightFactor;
@@ -784,6 +918,17 @@ export function createMaterialRegistry(
           uSunset.value =
             THREE.MathUtils.clamp(1 - Math.abs(uSunDir.value.y - 0.12) / 0.36, 0, 1) *
             (1 - nightFactor * 0.42);
+
+          if (cloudOffset) {
+            uCloudOffset.value.set(cloudOffset.x, cloudOffset.z);
+          } else {
+            uCloudOffset.value.set(time * 2.1, time * 1.15);
+          }
+          const rawCloudStrength =
+            cloudShadowsEnabled === false
+              ? 0
+              : cloudShadowStrength ?? (1 - nightFactor) * (1 - rainIntensity * 0.55) * 0.85;
+          uCloudStrength.value = THREE.MathUtils.clamp(rawCloudStrength * (1 - nightFactor), 0, 1);
 
           // HDR emissive intensity tuned so WebGPU Bloom produces soft realistic bulb halos at dusk/night
           lampBulbMaterial.emissiveIntensity =

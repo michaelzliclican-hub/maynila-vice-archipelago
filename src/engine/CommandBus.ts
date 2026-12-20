@@ -48,6 +48,14 @@ function formatSummary(cmd: EngineCommand): string {
       return `Import snapshot (${cmd.snapshot.spawnedVehicles.length} vehicles)`;
     case 'RESET_WORLD':
       return 'Reset world';
+    case 'SET_GRAPHICS_PRESET':
+      return `Graphics → ${cmd.preset === 'ultra' ? 'Ultra-Max' : cmd.preset.toUpperCase()}`;
+    case 'SET_GRAPHICS_SETTINGS': {
+      const keys = Object.keys(cmd.settings);
+      return keys.length === 1
+        ? `Graphics → ${keys[0]}`
+        : `Graphics settings (${keys.length} updated)`;
+    }
   }
 }
 

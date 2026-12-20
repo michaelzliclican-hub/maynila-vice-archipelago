@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CameraPreset, GameMode } from '@/engine/types';
 import type { InputManager } from '@/engine/InputManager';
 import type { DrivableVehicle } from './VehicleController';
+import { createContactShadowMesh } from './VehicleFactory';
 import { createProtagonistRig, type ProtagonistRig } from './ProtagonistFactory';
 
 const NS_AVENUES: ReadonlyArray<{ x: number; halfWidth: number }> = [
@@ -34,6 +35,10 @@ export class PlayerController {
   private isGrounded = true;
   private currentSpeed = 0;
   private moveDir = new THREE.Vector3(0, 0, 1);
+  private readonly scene: THREE.Scene;
+  private readonly contactShadow: THREE.Mesh;
+  private readonly contactShadowBaseOpacity = 0.56;
+  private contactShadowEnabled = true;
 
   // Studio free-fly camera state
   public readonly studioPos = new THREE.Vector3(-168, 18, 48);
@@ -66,6 +71,7 @@ export class PlayerController {
   }
 
   constructor(scene: THREE.Scene, startPos: THREE.Vector3, startYaw: number) {
+    this.scene = scene;
     this.position.copy(startPos);
     this.position.y = this.getGroundHeight(startPos.x, startPos.z);
     this.yaw = startYaw;
@@ -79,12 +85,39 @@ export class PlayerController {
     this.mesh.rotation.y = this.yaw;
     scene.add(this.mesh);
 
+    // Compact soft elliptical foot contact AO oval (hidden when seated in vehicle)
+    this.contactShadow = createContactShadowMesh(0.92, 0.72, this.contactShadowBaseOpacity);
+    scene.add(this.contactShadow);
+    this.syncContactShadow(this.position.y);
+
     this.camCurrentPos.set(
       this.position.x - Math.sin(this.orbitYaw) * this.orbitDist,
       this.position.y + 2.15,
       this.position.z - Math.cos(this.orbitYaw) * this.orbitDist,
     );
     this.camCurrentLook.set(this.position.x, this.position.y + 1.42, this.position.z);
+  }
+
+  /** Toggle visibility of the on-foot protagonist's ground contact AO oval. */
+  setContactShadowVisible(visible: boolean): void {
+    this.contactShadowEnabled = visible;
+    this.syncContactShadow();
+  }
+
+  private syncContactShadow(groundY?: number): void {
+    if (!this.contactShadowEnabled || this.activeVehicle !== null) {
+      this.contactShadow.visible = false;
+      return;
+    }
+    const gy = groundY ?? this.getGroundHeight(this.position.x, this.position.z);
+    const jumpHeight = Math.max(0, this.position.y - gy);
+    this.contactShadow.visible = true;
+    this.contactShadow.position.set(this.position.x, gy + 0.015, this.position.z);
+    this.contactShadow.rotation.y = this.yaw;
+    const scale = 1 + jumpHeight * 0.14;
+    this.contactShadow.scale.set(scale, 1, scale);
+    const mat = this.contactShadow.material as THREE.MeshBasicMaterial;
+    mat.opacity = this.contactShadowBaseOpacity * Math.max(0.22, 1 - jumpHeight * 0.45);
   }
 
   setWearingSunglasses(wearing: boolean): void {
@@ -168,12 +201,17 @@ export class PlayerController {
     }
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
+    this.syncContactShadow(this.position.y);
     this.snapCameraNextFrame = true;
   }
 
   enterVehicle(vehicle: DrivableVehicle): void {
+    if (this.activeVehicle && this.activeVehicle !== vehicle) {
+      this.activeVehicle.notifyDrivenState(false);
+    }
     this.activeVehicle = vehicle;
     this.mesh.visible = false;
+    this.contactShadow.visible = false;
     this.currentSpeed = 0;
     const vPos = vehicle.getPosition();
     const vYaw = vehicle.getYaw();
@@ -181,6 +219,7 @@ export class PlayerController {
     this.yaw = vYaw;
     this.orbitYaw = vYaw;
     this.orbitPitch = 0.09;
+    vehicle.notifyDrivenState(true);
     this.computeVehicleChaseTargets(vehicle, this.camCurrentPos, this.camCurrentLook);
     this.snapCameraNextFrame = true;
   }
@@ -188,6 +227,7 @@ export class PlayerController {
   exitVehicle(): DrivableVehicle | null {
     const prev = this.activeVehicle;
     if (!prev) return null;
+    prev.notifyDrivenState(false);
     const exitOffset = new THREE.Vector3(prev.spec.exitOffsetX, 0.2, 0).applyQuaternion(
       prev.getQuaternion(),
     );
@@ -205,6 +245,7 @@ export class PlayerController {
     this.mesh.rotation.y = this.yaw;
     this.mesh.visible = true;
     this.activeVehicle = null;
+    this.syncContactShadow(this.position.y);
     this.snapCameraNextFrame = true;
     return prev;
   }
@@ -405,6 +446,7 @@ export class PlayerController {
     });
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
+    this.syncContactShadow(groundY);
 
     let nearest: DrivableVehicle | null = null;
     let nearestDist = 5.4;
@@ -464,6 +506,9 @@ export class PlayerController {
   }
 
   dispose(): void {
+    this.scene.remove(this.contactShadow);
+    this.contactShadow.geometry.dispose();
+    (this.contactShadow.material as THREE.Material).dispose();
     this.rig.dispose();
   }
 }

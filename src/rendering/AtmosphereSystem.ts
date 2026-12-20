@@ -28,6 +28,25 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function ensureSpriteNormals(sprite: THREE.Sprite): void {
+  const geo = sprite.geometry;
+  if (!geo.hasAttribute('normal')) {
+    const pos = geo.getAttribute('position');
+    if (pos && pos.count > 0) {
+      const normals = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        normals[i * 3 + 2] = 1;
+      }
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    }
+  }
+}
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * clamp01(t);
 }
@@ -210,6 +229,128 @@ function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
 }
 
 /**
+ * Generates a slim, crisp horizontal golden anamorphic lens streak texture (zero hard edges).
+ */
+function createAnamorphicStreakTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+
+    // Sleek feathered golden horizontal halo band
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, (h * 0.14) / (w * 0.49));
+    const wide = ctx.createRadialGradient(0, 0, 0, 0, 0, w * 0.49);
+    wide.addColorStop(0.0, 'rgba(255, 224, 158, 0.72)');
+    wide.addColorStop(0.18, 'rgba(255, 184, 98, 0.36)');
+    wide.addColorStop(0.5, 'rgba(235, 134, 62, 0.11)');
+    wide.addColorStop(0.82, 'rgba(210, 110, 48, 0.02)');
+    wide.addColorStop(1.0, 'rgba(210, 110, 48, 0)');
+    ctx.fillStyle = wide;
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.49, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Razor-crisp central golden anamorphic filament across the sun disc
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, (h * 0.042) / (w * 0.46));
+    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, w * 0.46);
+    core.addColorStop(0.0, 'rgba(255, 242, 206, 0.94)');
+    core.addColorStop(0.24, 'rgba(255, 204, 124, 0.52)');
+    core.addColorStop(0.62, 'rgba(242, 152, 74, 0.14)');
+    core.addColorStop(1.0, 'rgba(242, 152, 74, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates soft hexagonal or circular optical lens-flare ghost textures.
+ */
+function createOpticalGhostTexture(kind: 'hex' | 'ring' | 'chromaHex'): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const c = size * 0.5;
+
+    if (kind === 'ring') {
+      const grad = ctx.createRadialGradient(c, c, c * 0.15, c, c, c * 0.96);
+      grad.addColorStop(0.0, 'rgba(255, 218, 168, 0.04)');
+      grad.addColorStop(0.55, 'rgba(255, 198, 140, 0.14)');
+      grad.addColorStop(0.74, 'rgba(255, 184, 122, 0.48)');
+      grad.addColorStop(0.86, 'rgba(242, 148, 92, 0.18)');
+      grad.addColorStop(1.0, 'rgba(242, 148, 92, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    } else {
+      // Soft 6-blade cinema aperture polygon built with layered feathered passes
+      const drawHex = (radius: number, fillStyle: CanvasGradient | string) => {
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+          const px = c + Math.cos(ang) * radius;
+          const py = c + Math.sin(ang) * radius;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+      };
+
+      // Subtle outer dispersion halo
+      const halo = ctx.createRadialGradient(c, c, c * 0.25, c, c, c * 0.95);
+      if (kind === 'chromaHex') {
+        halo.addColorStop(0.0, 'rgba(255, 234, 186, 0.16)');
+        halo.addColorStop(0.62, 'rgba(255, 196, 126, 0.26)');
+        halo.addColorStop(0.8, 'rgba(164, 214, 240, 0.20)');
+        halo.addColorStop(1.0, 'rgba(164, 214, 240, 0)');
+      } else {
+        halo.addColorStop(0.0, 'rgba(255, 232, 184, 0.22)');
+        halo.addColorStop(0.65, 'rgba(255, 188, 118, 0.28)');
+        halo.addColorStop(0.88, 'rgba(245, 152, 86, 0.08)');
+        halo.addColorStop(1.0, 'rgba(245, 152, 86, 0)');
+      }
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, size, size);
+
+      // Feathered hexagonal aperture body
+      const hexGrad = ctx.createRadialGradient(c, c, 0, c, c, c * 0.78);
+      hexGrad.addColorStop(0.0, 'rgba(255, 242, 208, 0.34)');
+      hexGrad.addColorStop(0.62, 'rgba(255, 212, 148, 0.24)');
+      hexGrad.addColorStop(0.88, 'rgba(255, 188, 122, 0.38)');
+      hexGrad.addColorStop(1.0, 'rgba(255, 174, 108, 0)');
+      drawHex(c * 0.78, hexGrad);
+      drawHex(c * 0.66, 'rgba(255, 232, 188, 0.12)');
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Builds a sculpted volcanic mountain ridge ribbon facing +X across Manila Bay.
  */
 function createVolcanicRidgeGeometry(
@@ -270,6 +411,29 @@ export class AtmosphereSystem {
   private readonly sunGodRays: THREE.Sprite;
   private readonly sunHaloTex: THREE.CanvasTexture;
   private readonly sunRaysTex: THREE.CanvasTexture;
+  private readonly flareStreakTex: THREE.CanvasTexture;
+  private readonly flareStreak: THREE.Sprite;
+  private readonly flareGhostTextures: THREE.CanvasTexture[] = [];
+  private readonly flareGhosts: Array<{
+    sprite: THREE.Sprite;
+    axisT: number;
+    baseScale: number;
+    baseOpacity: number;
+    sunsetColor: string;
+    dayColor: string;
+  }> = [];
+  private externalShadowCascades = false;
+  private lensFlareEnabled = true;
+  private cloudOffsetX = 0;
+  private cloudOffsetZ = 0;
+  private cloudShadowStrength = 0.85;
+  private readonly currentSunLightDir = new THREE.Vector3(-0.92, 0.34, 0.24).normalize();
+  private readonly currentSunColor = new THREE.Color('#ffb468');
+  private currentSunIntensity = 2.85;
+  private readonly tmpCamForward = new THREE.Vector3(0, 0, -1);
+  private readonly tmpPlaneCenter = new THREE.Vector3();
+  private readonly tmpSunOnPlane = new THREE.Vector3();
+  private readonly tmpGhostAxis = new THREE.Vector3();
   private readonly mountainsGroup: THREE.Group;
   private readonly mountainLayers: Array<{ mat: THREE.MeshBasicMaterial; mistBlend: number }> = [];
   private readonly rainPoints: THREE.LineSegments;
@@ -349,6 +513,7 @@ export class AtmosphereSystem {
       fog: false,
     });
     this.sunHalo = new THREE.Sprite(haloMat);
+    ensureSpriteNormals(this.sunHalo);
     this.sunHalo.scale.set(150, 150, 1);
     scene.add(this.sunHalo);
 
@@ -363,8 +528,91 @@ export class AtmosphereSystem {
       fog: false,
     });
     this.sunGodRays = new THREE.Sprite(raysMat);
+    ensureSpriteNormals(this.sunGodRays);
     this.sunGodRays.scale.set(320, 320, 1);
     scene.add(this.sunGodRays);
+
+    // Subtle Golden Manila Bay Sunset Lens Flare Rig (anamorphic streak + 3 soft optical ghosts)
+    this.flareStreakTex = createAnamorphicStreakTexture();
+    const streakMat = new THREE.SpriteMaterial({
+      map: this.flareStreakTex,
+      color: '#ffab4c',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+    });
+    this.flareStreak = new THREE.Sprite(streakMat);
+    ensureSpriteNormals(this.flareStreak);
+    this.flareStreak.visible = false;
+    this.flareStreak.frustumCulled = false;
+    this.flareStreak.renderOrder = 38;
+    scene.add(this.flareStreak);
+
+    const ghostConfigs: Array<{
+      kind: 'hex' | 'ring' | 'chromaHex';
+      axisT: number;
+      baseScale: number;
+      baseOpacity: number;
+      sunsetColor: string;
+      dayColor: string;
+    }> = [
+      {
+        kind: 'hex',
+        axisT: 0.42,
+        baseScale: 0.16,
+        baseOpacity: 0.04,
+        sunsetColor: '#e88b46',
+        dayColor: '#e6c89c',
+      },
+      {
+        kind: 'ring',
+        axisT: -0.32,
+        baseScale: 0.26,
+        baseOpacity: 0.034,
+        sunsetColor: '#d97646',
+        dayColor: '#ddb89c',
+      },
+      {
+        kind: 'chromaHex',
+        axisT: -0.76,
+        baseScale: 0.2,
+        baseOpacity: 0.03,
+        sunsetColor: '#e09650',
+        dayColor: '#bcd6ec',
+      },
+    ];
+
+    for (const cfg of ghostConfigs) {
+      const tex = createOpticalGhostTexture(cfg.kind);
+      this.flareGhostTextures.push(tex);
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        color: cfg.sunsetColor,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      ensureSpriteNormals(sprite);
+      sprite.visible = false;
+      sprite.frustumCulled = false;
+      sprite.renderOrder = 40;
+      scene.add(sprite);
+      this.flareGhosts.push({
+        sprite,
+        axisT: cfg.axisT,
+        baseScale: cfg.baseScale,
+        baseOpacity: cfg.baseOpacity,
+        sunsetColor: cfg.sunsetColor,
+        dayColor: cfg.dayColor,
+      });
+    }
 
     // Layered distant Bataan (Mt. Mariveles / Mt. Natib), coastal foothills & Corregidor silhouettes
     this.mountainsGroup = new THREE.Group();
@@ -870,6 +1118,48 @@ export class AtmosphereSystem {
     this.refreshEnvironmentIBL();
   }
 
+  setExternalShadowCascades(enabled: boolean): void {
+    this.externalShadowCascades = enabled;
+    if (enabled) {
+      this.sunLight.castShadow = false;
+      this.sunLight.intensity = 0;
+      this.sunLight.visible = false;
+      this.sunLight.shadow.dispose();
+    } else {
+      this.sunLight.visible = true;
+      this.sunLight.castShadow = true;
+      this.sunLight.intensity = this.currentSunIntensity;
+    }
+  }
+
+  setLensFlareEnabled(enabled: boolean): void {
+    this.lensFlareEnabled = enabled;
+    if (!enabled) {
+      this.flareStreak.visible = false;
+      for (const g of this.flareGhosts) g.sprite.visible = false;
+    }
+  }
+
+  getSunLightDirection(): THREE.Vector3 {
+    return this.currentSunLightDir.clone();
+  }
+
+  getSunColor(): THREE.Color {
+    return this.currentSunColor.clone();
+  }
+
+  getSunIntensity(): number {
+    return this.currentSunIntensity;
+  }
+
+  getCloudShadowParams(): { offsetX: number; offsetZ: number; strength: number } {
+    return {
+      offsetX: this.cloudOffsetX,
+      offsetZ: this.cloudOffsetZ,
+      strength: this.cloudShadowStrength,
+    };
+  }
+
   update(
     dt: number,
     timeOfDay: number,
@@ -877,6 +1167,7 @@ export class AtmosphereSystem {
     rainOverride: number,
     focusPos: THREE.Vector3,
     cameraPos: THREE.Vector3,
+    camera?: THREE.Camera,
   ): AtmosphereState {
     const state = computeAtmosphereState(timeOfDay, weather, rainOverride);
     this.thunderPulse = false;
@@ -950,25 +1241,104 @@ export class AtmosphereSystem {
       this.sunGodRays.scale.set(raysScale, raysScale, 1);
     }
 
+    // Update drifting 3D cloud-shadow parameters (trade wind from Manila Bay toward Makati/BGC)
+    const windScale = 1 + state.rainIntensity * 1.35;
+    this.cloudOffsetX = (this.cloudOffsetX + dt * 3.8 * windScale) % 10000;
+    this.cloudOffsetZ = (this.cloudOffsetZ - dt * 1.6 * windScale) % 10000;
+    const dayCloudFactor = clamp01(1 - state.nightFactor * 1.35);
+    const sunElevVis = clamp01((state.sunDirection.y + 0.05) / 0.25);
+    const overcastSoften = lerp(1.0, 0.34, clamp01(state.rainIntensity));
+    this.cloudShadowStrength = clamp01(
+      dayCloudFactor * sunElevVis * (0.85 + state.sunsetFactor * 0.15) * overcastSoften,
+    );
+
+    // Update subtle golden Manila Bay Sunset Lens Flare Rig
+    if (camera) {
+      camera.getWorldDirection(this.tmpCamForward);
+    } else {
+      this.tmpCamForward.subVectors(focusPos, cameraPos);
+      if (this.tmpCamForward.lengthSq() > 1e-4) {
+        this.tmpCamForward.normalize();
+      } else {
+        this.tmpCamForward.set(0, 0, -1);
+      }
+    }
+
+    const camSunDot = this.tmpCamForward.dot(sunDir);
+    const flareAlign = smoothstep(0.56, 0.94, camSunDot);
+    const streakAlign = camSunDot > 0.62 ? smoothstep(0.62, 0.9, camSunDot) : 0;
+    const flareStrength = this.lensFlareEnabled && showSun ? sunFade * flareAlign : 0;
+    const streakStrength = this.lensFlareEnabled && showSun ? sunFade * streakAlign : 0;
+
+    if (streakStrength > 0.005) {
+      this.flareStreak.visible = true;
+      this.flareStreak.position.copy(cameraPos).addScaledVector(sunDir, 685);
+      const streakMat = this.flareStreak.material as THREE.SpriteMaterial;
+      streakMat.color.set(state.sunsetFactor > 0.2 ? '#ffab4c' : '#f2d9b0');
+      streakMat.opacity = (0.34 + state.sunsetFactor * 0.12) * streakStrength;
+      this.flareStreak.scale.set(640, 18, 1);
+    } else {
+      this.flareStreak.visible = false;
+    }
+
+    if (flareStrength > 0.005) {
+      // Project sun onto a virtual optical plane 4m ahead of camera for crisp screen-axis ghosts
+      const planeDist = 4.0;
+      this.tmpPlaneCenter.copy(cameraPos).addScaledVector(this.tmpCamForward, planeDist);
+      this.tmpSunOnPlane
+        .copy(cameraPos)
+        .addScaledVector(sunDir, planeDist / Math.max(0.35, camSunDot));
+      this.tmpGhostAxis.subVectors(this.tmpSunOnPlane, this.tmpPlaneCenter);
+
+      for (let i = 0; i < this.flareGhosts.length; i++) {
+        const ghost = this.flareGhosts[i];
+        ghost.sprite.visible = true;
+        ghost.sprite.position
+          .copy(this.tmpPlaneCenter)
+          .addScaledVector(this.tmpGhostAxis, ghost.axisT);
+        const sc = ghost.baseScale * (0.9 + state.sunsetFactor * 0.18);
+        ghost.sprite.scale.set(sc, sc, 1);
+        const gMat = ghost.sprite.material as THREE.SpriteMaterial;
+        gMat.color.set(state.sunsetFactor > 0.2 ? ghost.sunsetColor : ghost.dayColor);
+        gMat.opacity = ghost.baseOpacity * (0.7 + state.sunsetFactor * 0.35) * flareStrength;
+      }
+    } else {
+      for (let i = 0; i < this.flareGhosts.length; i++) {
+        this.flareGhosts[i].sprite.visible = false;
+      }
+    }
+
     // Primary Key Light with shadow-texel snapping to eliminate shadow shimmer while driving
     const lightDir =
       state.nightFactor > 0.8
         ? new THREE.Vector3(0.45, 0.72, -0.35).normalize()
         : new THREE.Vector3(sunDir.x, Math.max(0.26, sunDir.y), sunDir.z).normalize();
 
-    const texelWorldSize = (128 * 2) / 4096;
-    const snapX = Math.round(focusPos.x / texelWorldSize) * texelWorldSize;
-    const snapZ = Math.round(focusPos.z / texelWorldSize) * texelWorldSize;
-    const snappedFocus = new THREE.Vector3(snapX, 0, snapZ);
-
-    this.sunLight.position.copy(snappedFocus).addScaledVector(lightDir, 155);
-    this.sunLight.target.position.copy(snappedFocus);
-    this.sunLight.target.updateMatrixWorld();
-    this.sunLight.color.set(state.sunColor);
+    this.currentSunLightDir.copy(lightDir);
+    this.currentSunColor.set(state.sunColor);
     if (this.lightningFlash > 0.05) {
-      this.sunLight.color.lerp(new THREE.Color('#dbeafe'), this.lightningFlash * 0.88);
+      this.currentSunColor.lerp(new THREE.Color('#dbeafe'), this.lightningFlash * 0.88);
     }
-    this.sunLight.intensity = state.sunIntensity + this.lightningFlash * 4.5;
+    this.currentSunIntensity = state.sunIntensity + this.lightningFlash * 4.5;
+
+    if (this.externalShadowCascades) {
+      this.sunLight.castShadow = false;
+      this.sunLight.intensity = 0;
+      this.sunLight.visible = false;
+    } else {
+      const texelWorldSize = (128 * 2) / 4096;
+      const snapX = Math.round(focusPos.x / texelWorldSize) * texelWorldSize;
+      const snapZ = Math.round(focusPos.z / texelWorldSize) * texelWorldSize;
+      const snappedFocus = new THREE.Vector3(snapX, 0, snapZ);
+
+      this.sunLight.visible = true;
+      this.sunLight.castShadow = true;
+      this.sunLight.position.copy(snappedFocus).addScaledVector(lightDir, 155);
+      this.sunLight.target.position.copy(snappedFocus);
+      this.sunLight.target.updateMatrixWorld();
+      this.sunLight.color.copy(this.currentSunColor);
+      this.sunLight.intensity = this.currentSunIntensity;
+    }
 
     // Opposing Cool Atmospheric Fill Light
     this.rimLight.position
@@ -1049,6 +1419,16 @@ export class AtmosphereSystem {
     (this.sunHalo.material as THREE.Material).dispose();
     this.sunRaysTex.dispose();
     (this.sunGodRays.material as THREE.Material).dispose();
+    this.flareStreakTex.dispose();
+    (this.flareStreak.material as THREE.Material).dispose();
+    this.scene.remove(this.flareStreak);
+    for (const tex of this.flareGhostTextures) {
+      tex.dispose();
+    }
+    for (const ghost of this.flareGhosts) {
+      (ghost.sprite.material as THREE.Material).dispose();
+      this.scene.remove(ghost.sprite);
+    }
     this.mountainsGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.geometry.dispose();

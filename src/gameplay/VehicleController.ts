@@ -2,12 +2,80 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { Vec3, VehicleType } from '@/engine/types';
 import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
-import { createVehicleRig, type VehicleRig } from './VehicleFactory';
+import {
+  createContactShadowMesh,
+  createVehicleRig,
+  getSharedMistTexture,
+  type VehicleRig,
+} from './VehicleFactory';
 import { VEHICLE_SPECS, type VehicleSpec } from './VehicleSpecs';
 
 // Syncs live atmosphere nightFactor from Engine's parked-vehicle loop to the player-driven vehicle
 // even when PlayerController.update() is invoked with its original 6-argument signature.
 let lastObservedNightFactor = 0.28;
+
+const NS_AVENUES: ReadonlyArray<{ x: number; halfWidth: number }> = [
+  { x: -130, halfWidth: 10 },
+  { x: -30, halfWidth: 8 },
+  { x: 70, halfWidth: 8 },
+  { x: 170, halfWidth: 8 },
+];
+const EW_STREETS: ReadonlyArray<number> = [-210, -110, -10, 90, 190];
+
+function getSurfaceGroundHeight(x: number, z: number): number {
+  if (x <= -174 && x >= -242 && z >= -16 && z <= 16) return 0.4;
+  if (x >= -175 && x <= -140 && z >= -245 && z <= 235) return 0.345;
+  if (Math.hypot(x - 20, z - 40) <= 12.5) return 0.2;
+  if (x >= -22 && x <= 62 && z >= -2 && z <= 82) return 0.14;
+  if (x >= -140 && x <= 186) {
+    for (const sz of EW_STREETS) {
+      if (Math.abs(z - sz) <= 8) return 0.09;
+    }
+  }
+  if (z >= -220 && z <= 200) {
+    for (const ave of NS_AVENUES) {
+      if (Math.abs(x - ave.x) <= ave.halfWidth) return 0.08;
+    }
+  }
+  return 0.0;
+}
+
+const FX_POOL_SIZE = 44;
+
+interface MistParticle {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  active: boolean;
+  age: number;
+  maxAge: number;
+  vel: THREE.Vector3;
+  baseScale: number;
+  endScale: number;
+  peakOpacity: number;
+  rotSpeed: number;
+  gravity: number;
+  drag: number;
+}
+
+// Reusable scratch math objects for zero per-frame allocations in updateFx / syncVisuals
+const _tmpQuat = new THREE.Quaternion();
+const _tmpFwd = new THREE.Vector3();
+const _tmpRight = new THREE.Vector3();
+const _tmpEmitPos = new THREE.Vector3();
+const _tmpLocal = new THREE.Vector3();
+const _tmpColor = new THREE.Color();
+
+function ensureSpriteNormalAttribute(sprite: THREE.Sprite): void {
+  const geom = sprite.geometry;
+  if (!geom || geom.hasAttribute('normal')) return;
+  const pos = geom.getAttribute('position');
+  if (!pos || pos.count <= 0) return;
+  const normals = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    normals[i * 3 + 2] = 1;
+  }
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+}
 
 export interface VehicleInput {
   throttle: number; // -1..1
@@ -30,6 +98,26 @@ export class DrivableVehicle {
   private wheelSpin = 0;
   private readonly world: RAPIER.World;
   private readonly scene: THREE.Scene;
+
+  // Dynamic headlight shadow, ground contact AO & lazy Monsoon mist/exhaust particle pool
+  private headlightShadowsEnabled = true;
+  private contactShadowVisible = true;
+  private lastIsPlayerDriven = false;
+  private lastNightFactor = lastObservedNightFactor;
+  private lastRainIntensity = 0;
+  private lastThrottle = 0;
+  private readonly contactShadow: THREE.Mesh;
+  private readonly contactShadowBaseOpacity: number;
+  private readonly rearWheels: ReadonlyArray<{ x: number; y: number; z: number }>;
+  private readonly exhaustTips: ReadonlyArray<readonly [number, number, number]>;
+  private fxGroup: THREE.Group | null = null;
+  private fxParticles: MistParticle[] | null = null;
+  private fxCursor = 0;
+  private sprayEmitAccum = 0;
+  private exhaustEmitAccum = 0;
+  private fxWheelToggle = 0;
+  private fxExhaustToggle = 0;
+  private fxRandSeed = 1337;
 
   constructor(params: {
     id: string;
@@ -98,7 +186,107 @@ export class DrivableVehicle {
     this.rig.root.position.set(params.position.x, params.position.y, params.position.z);
     this.rig.root.quaternion.copy(q);
     params.scene.add(this.rig.root);
+
+    // Ground-hugging soft elliptical contact AO decal (aligned horizontally right above road surface)
+    const aoDims =
+      params.type === 'jeepney'
+        ? { w: 2.75, l: 6.15, opacity: 0.72 }
+        : params.type === 'tricycle'
+          ? { w: 2.35, l: 2.95, opacity: 0.62 }
+          : { w: 2.65, l: 5.15, opacity: 0.68 };
+    this.contactShadowBaseOpacity = aoDims.opacity;
+    this.contactShadow = createContactShadowMesh(aoDims.w, aoDims.l, aoDims.opacity);
+    this.contactShadow.visible = this.contactShadowVisible;
+    params.scene.add(this.contactShadow);
+
+    this.rearWheels = this.spec.wheels.filter((w) => !w.isFront);
+    this.exhaustTips =
+      params.type === 'jeepney'
+        ? [
+            [-0.58, -0.04, -3.06],
+            [0.58, -0.04, -3.06],
+          ]
+        : params.type === 'tricycle'
+          ? [[-0.75, 0.02, -0.82]]
+          : [
+              [-0.58, -0.05, -2.42],
+              [0.58, -0.05, -2.42],
+            ];
+
     this.syncVisuals(0, 0);
+  }
+
+  /** Enable or disable dynamic shadow casting on this vehicle's active primary headlight SpotLight. */
+  setHeadlightShadowsEnabled(enabled: boolean): void {
+    this.headlightShadowsEnabled = enabled;
+    this.updateHeadlightShadowState();
+  }
+
+  /** Toggle visibility of this vehicle's under-chassis contact AO decal. */
+  setContactShadowVisible(visible: boolean): void {
+    this.contactShadowVisible = visible;
+    this.contactShadow.visible = visible;
+  }
+
+  /** Syncs immediate player-driven state when entering/exiting vehicles (even while paused). */
+  notifyDrivenState(isPlayerDriven: boolean): void {
+    this.lastIsPlayerDriven = isPlayerDriven;
+    if (!isPlayerDriven) {
+      this.lastThrottle = 0;
+      this.clearFxParticles();
+    }
+    this.applyHeadlightBeam(isPlayerDriven, this.lastNightFactor, this.lastRainIntensity);
+  }
+
+  private clearFxParticles(): void {
+    this.sprayEmitAccum = 0;
+    this.exhaustEmitAccum = 0;
+    if (!this.fxParticles) return;
+    for (let i = 0; i < this.fxParticles.length; i++) {
+      const p = this.fxParticles[i];
+      p.active = false;
+      p.age = 0;
+      p.sprite.visible = false;
+      p.mat.opacity = 0;
+    }
+  }
+
+  private applyHeadlightBeam(isPlayerDriven: boolean, nightFactor: number, rainIntensity: number): void {
+    if (!this.rig.setHeadlightBeam) return;
+    // Zero out headlights during bright Sunny & dry Sunset (where Engine passes sunsetFactor*0.35 <= 0.35)
+    // Activate strongly for Monsoon rain (rainIntensity >= 0.35) and Dusk / Neon Night (nightFactor > 0.38)
+    const isNightOrRain = nightFactor > 0.38 || rainIntensity >= 0.35;
+    const nightDrive = THREE.MathUtils.clamp((nightFactor - 0.38) / 0.62, 0, 1);
+    const rainDrive = rainIntensity >= 0.35 ? 0.38 + ((rainIntensity - 0.35) / 0.65) * 0.32 : 0;
+    const beamFactor = Math.max(nightDrive, rainDrive);
+
+    if (isPlayerDriven && isNightOrRain && beamFactor > 0.01) {
+      // Strong dramatic Neon Night (~285) & Monsoon (~125-185) Xenon/halogen low-beam throw across wet asphalt
+      const beamIntensity = 48 + beamFactor * 238;
+      this.rig.setHeadlightBeam(beamIntensity, true, false);
+    } else if (!isPlayerDriven && this.isHero && nightFactor > 0.45) {
+      // Subtle single curb pool on parked hero vehicles at true dusk/night without GPU bloat
+      const curbFactor = THREE.MathUtils.clamp((nightFactor - 0.45) / 0.55, 0, 1);
+      this.rig.setHeadlightBeam(22 + curbFactor * 42, true, true);
+    } else {
+      this.rig.setHeadlightBeam(0, false, true);
+    }
+    this.updateHeadlightShadowState();
+  }
+
+  private updateHeadlightShadowState(): void {
+    const spots = this.rig.headlightSpots;
+    if (!spots || spots.length === 0) return;
+    const shouldCast =
+      this.headlightShadowsEnabled &&
+      this.lastIsPlayerDriven &&
+      (this.lastNightFactor > 0.38 || this.lastRainIntensity >= 0.35);
+
+    for (let i = 0; i < spots.length; i++) {
+      const sp = spots[i];
+      // Strictly ONLY the primary SpotLight (index 0) on the active player-driven vehicle casts shadows
+      sp.castShadow = i === 0 && shouldCast && sp.visible && sp.intensity > 0.5;
+    }
   }
 
   getPosition(): THREE.Vector3 {
@@ -192,29 +380,311 @@ export class DrivableVehicle {
     const angVel = this.body.angvel();
     this.body.setAngvel({ x: angVel.x * 0.9, y: angVel.y, z: angVel.z * 0.88 }, true);
 
+    this.lastIsPlayerDriven = isPlayerDriven;
+    this.lastNightFactor = effectiveNight;
+    this.lastThrottle = isPlayerDriven ? input.throttle : 0;
+
     // Brake/headlight emissives + controlled GTA 5 low-beam THREE.SpotLight road pools
     const isBraking = isPlayerDriven && (input.handbrake || (input.throttle < 0 && speedMs > 0.5));
     // Crisp ruby LED tail-light blades visible in Sunset (~1.85) & Neon Night (~2.45), flaring bright on brake (4.2)
     this.rig.brakeLightsMat.emissiveIntensity = isBraking ? 4.2 : 1.45 + effectiveNight * 1.0;
     this.rig.headLightsMat.emissiveIntensity = 0.65 + effectiveNight * 2.8 + (isPlayerDriven ? 0.85 : 0);
 
-    if (this.rig.setHeadlightBeam) {
-      if (isPlayerDriven) {
-        // Controlled low-beam intensity: subtle ~14 at sunset, ~42 at monsoon, ~78 at Neon Night
-        // Illuminates 30-40m of wet dark asphalt cleanly without blowing out overhead signs/poles
-        const beamFactor = THREE.MathUtils.clamp((effectiveNight - 0.14) / 0.86, 0, 1);
-        const beamIntensity = beamFactor > 0.02 ? 8 + beamFactor * 70 : 0;
-        this.rig.setHeadlightBeam(beamIntensity, beamIntensity > 1, false);
-      } else if (this.isHero && effectiveNight > 0.32) {
-        // Subtle single curb pool on parked hero vehicles at dusk/night without GPU bloat
-        const curbFactor = THREE.MathUtils.clamp((effectiveNight - 0.32) / 0.68, 0, 1);
-        this.rig.setHeadlightBeam(14 + curbFactor * 26, true, true);
-      } else {
-        this.rig.setHeadlightBeam(0, false, true);
-      }
-    }
+    this.applyHeadlightBeam(isPlayerDriven, effectiveNight, this.lastRainIntensity);
 
     this.syncVisuals(dt, speedMs);
+  }
+
+  private nextFxRand(): number {
+    this.fxRandSeed = (this.fxRandSeed * 1664525 + 1013904223) >>> 0;
+    return this.fxRandSeed / 4294967296;
+  }
+
+  private ensureFxPool(): MistParticle[] {
+    if (this.fxParticles) return this.fxParticles;
+    const tex = getSharedMistTexture();
+    const group = new THREE.Group();
+    group.name = `${this.id}-fx`;
+    const pool: MistParticle[] = [];
+
+    for (let i = 0; i < FX_POOL_SIZE; i++) {
+      const mat = new THREE.SpriteMaterial({
+        color: '#cbd7e4',
+        map: tex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        fog: true,
+      });
+      const sprite = new THREE.Sprite(mat);
+      ensureSpriteNormalAttribute(sprite);
+      sprite.visible = false;
+      sprite.renderOrder = 3;
+      group.add(sprite);
+      pool.push({
+        sprite,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.6,
+        vel: new THREE.Vector3(),
+        baseScale: 0.45,
+        endScale: 1.6,
+        peakOpacity: 0.25,
+        rotSpeed: 0,
+        gravity: 2.8,
+        drag: 2.6,
+      });
+    }
+
+    this.scene.add(group);
+    this.fxGroup = group;
+    this.fxParticles = pool;
+    return pool;
+  }
+
+  private spawnMistParticle(
+    pool: MistParticle[],
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    baseScale: number,
+    endScale: number,
+    peakOpacity: number,
+    maxAge: number,
+    colorHex: string,
+    gravity: number,
+    drag: number,
+  ): void {
+    // Prefer an inactive slot; otherwise recycle oldest slot in ring order
+    let chosen: MistParticle | null = null;
+    for (let i = 0; i < pool.length; i++) {
+      const idx = (this.fxCursor + i) % pool.length;
+      if (!pool[idx].active) {
+        chosen = pool[idx];
+        this.fxCursor = (idx + 1) % pool.length;
+        break;
+      }
+    }
+    if (!chosen) {
+      chosen = pool[this.fxCursor];
+      this.fxCursor = (this.fxCursor + 1) % pool.length;
+    }
+
+    chosen.active = true;
+    chosen.age = 0;
+    chosen.maxAge = maxAge;
+    chosen.vel.copy(vel);
+    chosen.baseScale = baseScale;
+    chosen.endScale = endScale;
+    chosen.peakOpacity = peakOpacity;
+    chosen.rotSpeed = (this.nextFxRand() - 0.5) * 1.9;
+    chosen.gravity = gravity;
+    chosen.drag = drag;
+
+    chosen.mat.color.set(colorHex);
+    chosen.mat.opacity = 0;
+    chosen.mat.rotation = this.nextFxRand() * Math.PI * 2;
+    chosen.sprite.position.copy(pos);
+    chosen.sprite.scale.set(baseScale, baseScale, 1);
+    chosen.sprite.visible = true;
+  }
+
+  /**
+   * Updates Monsoon rear-tire water-spray rooster tails, subtle rear exhaust vapor wisps,
+   * and rain-responsive shadow-casting headlight state. Lazily allocates zero-GC sprite pool
+   * only when active so parked cars incur zero GPU/CPU overhead.
+   */
+  updateFx(
+    dt: number,
+    rainIntensity: number,
+    tireSprayEnabled: boolean,
+    isPlayerDriven: boolean,
+    throttle = 0,
+  ): void {
+    this.lastRainIntensity = rainIntensity;
+    if (isPlayerDriven !== this.lastIsPlayerDriven) {
+      this.lastIsPlayerDriven = isPlayerDriven;
+      if (!isPlayerDriven) {
+        this.clearFxParticles();
+      }
+    }
+    this.applyHeadlightBeam(isPlayerDriven, this.lastNightFactor, rainIntensity);
+
+    if (dt <= 0) return;
+    const clampedDt = Math.min(dt, 0.05);
+    const speedKmh = this.getSpeedKmh();
+    const effectiveThrottle = Math.abs(throttle) > 0.01 ? throttle : this.lastThrottle;
+
+    // Monsoon storms only (rainIntensity > 0.38) so dry/post-rain Neon Night (0.25) never emits bright wheel puffs
+    const shouldSpray = tireSprayEnabled && isPlayerDriven && rainIntensity > 0.38 && speedKmh > 20;
+    const shouldExhaust =
+      isPlayerDriven && (effectiveThrottle > 0.5 || rainIntensity > 0.38);
+
+    if (!shouldSpray && !shouldExhaust && !this.fxParticles) {
+      return;
+    }
+
+    const pool = this.ensureFxPool();
+    const pos = this.body.translation();
+    const rot = this.body.rotation();
+    const linVel = this.body.linvel();
+    _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+    _tmpFwd.set(0, 0, 1).applyQuaternion(_tmpQuat);
+    _tmpRight.set(1, 0, 0).applyQuaternion(_tmpQuat);
+
+    const groundY = Math.max(getSurfaceGroundHeight(pos.x, pos.z), 0.09);
+
+    // 1. Rear-Tire Monsoon Water-Spray Rooster Tails
+    if (shouldSpray) {
+      const speedNorm = THREE.MathUtils.clamp((speedKmh - 20) / 85, 0.12, 1.0);
+      const rainNorm = THREE.MathUtils.clamp((rainIntensity - 0.38) / 0.62, 0.18, 1.0);
+      const emitRate = (14 + speedNorm * 26) * (0.45 + rainNorm * 0.55);
+      this.sprayEmitAccum += clampedDt * emitRate;
+
+      // Subtly dim mist tint at night so it stays photographic under headlights/streetlamps
+      const nightDim = 1 - this.lastNightFactor * 0.3;
+      _tmpColor.setRGB(0.79 * nightDim, 0.84 * nightDim, 0.9 * nightDim);
+      const sprayHex = `#${_tmpColor.getHexString()}`;
+
+      const rearWheels = this.rearWheels;
+      let emitted = 0;
+      while (this.sprayEmitAccum >= 1 && emitted < 4 && rearWheels.length > 0) {
+        this.sprayEmitAccum -= 1;
+        emitted++;
+        const sideIdx = this.fxWheelToggle % rearWheels.length;
+        const w = rearWheels[sideIdx];
+        this.fxWheelToggle++;
+
+        const visualX = this.type === 'tricycle' && sideIdx === 0 ? -0.56 : w.x;
+        const sideSign = visualX < 0 ? -1 : 1;
+
+        _tmpLocal.set(visualX, 0, w.z - 0.22).applyQuaternion(_tmpQuat);
+        _tmpEmitPos.set(pos.x + _tmpLocal.x, groundY + 0.16, pos.z + _tmpLocal.z);
+
+        const backKick = 2.4 + speedNorm * 4.6 + this.nextFxRand() * 1.4;
+        const upKick = 1.15 + speedNorm * 2.1 + this.nextFxRand() * 0.65;
+        const outKick = sideSign * (0.28 + this.nextFxRand() * 0.45) + (this.nextFxRand() - 0.5) * 0.4;
+
+        _tmpLocal.set(
+          linVel.x * 0.34 - _tmpFwd.x * backKick + _tmpRight.x * outKick,
+          upKick,
+          linVel.z * 0.34 - _tmpFwd.z * backKick + _tmpRight.z * outKick,
+        );
+
+        const baseScale = 0.44 + speedNorm * 0.26 + this.nextFxRand() * 0.14;
+        const endScale = baseScale * (2.6 + speedNorm * 0.9);
+        const peakOpacity = 0.22 + 0.16 * speedNorm * rainNorm;
+        const maxAge = 0.52 + this.nextFxRand() * 0.32;
+
+        this.spawnMistParticle(
+          pool,
+          _tmpEmitPos,
+          _tmpLocal,
+          baseScale,
+          endScale,
+          peakOpacity,
+          maxAge,
+          sprayHex,
+          3.1,
+          2.7,
+        );
+      }
+      if (this.sprayEmitAccum > 2) this.sprayEmitAccum = 2;
+    } else {
+      this.sprayEmitAccum = 0;
+    }
+
+    // 2. Subtle Rear Exhaust Vapor Wisps (hard acceleration or cool/wet weather)
+    if (shouldExhaust) {
+      const hardAccel = effectiveThrottle > 0.5;
+      const emitRate = hardAccel
+        ? 9 + THREE.MathUtils.clamp(effectiveThrottle, 0.5, 1) * 7
+        : 3.2 + rainIntensity * 2.8;
+      this.exhaustEmitAccum += clampedDt * emitRate;
+
+      const exhaustTips = this.exhaustTips;
+
+      const nightDim = 1 - this.lastNightFactor * 0.26;
+      _tmpColor.setRGB(0.76 * nightDim, 0.74 * nightDim, 0.71 * nightDim);
+      const exhaustHex = `#${_tmpColor.getHexString()}`;
+
+      let emitted = 0;
+      while (this.exhaustEmitAccum >= 1 && emitted < 2) {
+        this.exhaustEmitAccum -= 1;
+        emitted++;
+        const tip = exhaustTips[this.fxExhaustToggle % exhaustTips.length];
+        this.fxExhaustToggle++;
+
+        _tmpLocal.set(tip[0], tip[1], tip[2]).applyQuaternion(_tmpQuat);
+        _tmpEmitPos.set(pos.x + _tmpLocal.x, Math.max(groundY + 0.14, pos.y + _tmpLocal.y), pos.z + _tmpLocal.z);
+
+        const pushBack = (hardAccel ? 2.8 : 1.35) + this.nextFxRand() * 0.75;
+        const rise = (hardAccel ? 0.65 : 0.85) + this.nextFxRand() * 0.35;
+        const jitter = (this.nextFxRand() - 0.5) * 0.45;
+
+        _tmpLocal.set(
+          linVel.x * 0.42 - _tmpFwd.x * pushBack + _tmpRight.x * jitter,
+          rise,
+          linVel.z * 0.42 - _tmpFwd.z * pushBack + _tmpRight.z * jitter,
+        );
+
+        const baseScale = hardAccel ? 0.12 + this.nextFxRand() * 0.04 : 0.1 + this.nextFxRand() * 0.035;
+        const endScale = hardAccel ? 0.42 + this.nextFxRand() * 0.14 : 0.32 + this.nextFxRand() * 0.1;
+        const peakOpacity = hardAccel
+          ? 0.1 + Math.min(0.04, effectiveThrottle * 0.04)
+          : 0.08 + Math.min(0.04, rainIntensity * 0.04);
+        const maxAge = 0.36 + this.nextFxRand() * 0.22;
+
+        this.spawnMistParticle(
+          pool,
+          _tmpEmitPos,
+          _tmpLocal,
+          baseScale,
+          endScale,
+          peakOpacity,
+          maxAge,
+          exhaustHex,
+          -0.35, // slight warm buoyancy
+          3.4,
+        );
+      }
+      if (this.exhaustEmitAccum > 2) this.exhaustEmitAccum = 2;
+    } else {
+      this.exhaustEmitAccum = 0;
+    }
+
+    // 3. Integrate & fade all active mist particles
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (!p.active) continue;
+
+      p.age += clampedDt;
+      if (p.age >= p.maxAge) {
+        p.active = false;
+        p.sprite.visible = false;
+        p.mat.opacity = 0;
+        continue;
+      }
+
+      const dragFactor = Math.exp(-clampedDt * p.drag);
+      p.vel.x *= dragFactor;
+      p.vel.z *= dragFactor;
+      p.vel.y -= p.gravity * clampedDt;
+
+      p.sprite.position.x += p.vel.x * clampedDt;
+      p.sprite.position.y = Math.max(groundY + 0.08, p.sprite.position.y + p.vel.y * clampedDt);
+      p.sprite.position.z += p.vel.z * clampedDt;
+
+      const t = p.age / p.maxAge;
+      const scale = THREE.MathUtils.lerp(p.baseScale, p.endScale, Math.pow(t, 0.75));
+      p.sprite.scale.set(scale, scale, 1);
+
+      // Smooth rapid fade-in (0..14%) followed by soft quadratic fade-out (14%..100%)
+      const fadeIn = Math.min(1, t / 0.14);
+      const fadeOut = 1 - Math.max(0, (t - 0.14) / 0.86);
+      p.mat.opacity = p.peakOpacity * fadeIn * fadeOut * fadeOut;
+      p.mat.rotation += p.rotSpeed * clampedDt;
+    }
   }
 
   private syncVisuals(dt: number, speedMs: number): void {
@@ -234,9 +704,47 @@ export class DrivableVehicle {
       mesh.position.set(visualX, w.y - susp + this.spec.wheelRadius * 0.48, w.z);
       mesh.rotation.set(this.wheelSpin, w.isFront ? this.currentSteer : 0, 0, 'YXZ');
     });
+
+    // Keep horizontal ground-hugging contact AO decal flush right above road surface (~0.105)
+    let rampContactY = -Infinity;
+    for (let i = 0; i < this.spec.wheels.length; i++) {
+      if (this.controller.wheelIsInContact(i)) {
+        const cp = this.controller.wheelContactPoint(i);
+        if (cp && cp.y > rampContactY) {
+          rampContactY = cp.y;
+        }
+      }
+    }
+    const surfaceY = getSurfaceGroundHeight(pos.x, pos.z);
+    const groundY = Math.max(surfaceY, 0.09, rampContactY);
+    const shadowY = groundY + 0.015;
+    _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+    _tmpFwd.set(0, 0, 1).applyQuaternion(_tmpQuat);
+    const yaw = Math.atan2(_tmpFwd.x, _tmpFwd.z);
+
+    this.contactShadow.position.set(pos.x, shadowY, pos.z);
+    this.contactShadow.rotation.y = yaw;
+    this.contactShadow.visible = this.contactShadowVisible;
+
+    const liftAboveRoad = Math.max(0, pos.y - shadowY - 0.85);
+    const aoMat = this.contactShadow.material as THREE.MeshBasicMaterial;
+    aoMat.opacity = this.contactShadowBaseOpacity * Math.max(0.18, 1 - liftAboveRoad * 0.42);
   }
 
   dispose(): void {
+    this.scene.remove(this.contactShadow);
+    this.contactShadow.geometry.dispose();
+    (this.contactShadow.material as THREE.Material).dispose();
+    if (this.fxGroup) {
+      this.scene.remove(this.fxGroup);
+      if (this.fxParticles) {
+        for (const p of this.fxParticles) {
+          p.mat.dispose();
+        }
+      }
+      this.fxGroup = null;
+      this.fxParticles = null;
+    }
     this.scene.remove(this.rig.root);
     this.rig.dispose();
     this.world.removeVehicleController(this.controller);
