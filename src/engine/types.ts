@@ -1,6 +1,18 @@
-export type DistrictId = 'baywalk' | 'cbd' | 'oldtown';
+export type DistrictId = 'baywalk' | 'cbd' | 'oldtown' | 'skyway' | 'port_cove';
 
-export type VehicleType = 'jeepney' | 'tricycle' | 'sportscar';
+export type VehicleType = 'jeepney' | 'tricycle' | 'sportscar' | 'police';
+
+export type WantedStatus = 'clear' | 'pursuit' | 'evading';
+
+export interface WantedState {
+  stars: 0 | 1 | 2 | 3 | 4 | 5;
+  heat: number;
+  status: WantedStatus;
+  evadeProgress: number; // 0..1 while evading
+  activeUnits: number;
+  hasRoadblock: boolean;
+  hasHelicopter: boolean;
+}
 
 export type WeatherPreset = 'sunny' | 'sunset' | 'monsoon' | 'night_neon';
 
@@ -282,7 +294,7 @@ export interface MinimapBlip {
   x: number;
   z: number;
   yaw: number;
-  kind: 'vehicle' | 'traffic' | 'landmark';
+  kind: 'vehicle' | 'traffic' | 'landmark' | 'police' | 'heli';
   vehicleType?: VehicleType;
   color?: string;
   label?: string;
@@ -377,6 +389,21 @@ export type EngineCommand =
   | {
       type: 'SET_GRAPHICS_SETTINGS';
       settings: Partial<GraphicsSettings>;
+    }
+  | {
+      type: 'SET_WANTED_LEVEL';
+      stars: 0 | 1 | 2 | 3 | 4 | 5;
+    }
+  | {
+      type: 'ADD_WANTED_HEAT';
+      amount: number;
+      reason?: string;
+    }
+  | {
+      type: 'CLEAR_WANTED';
+    }
+  | {
+      type: 'RESET_PROPS';
     };
 
 export interface CommandRecord {
@@ -391,6 +418,8 @@ export const DISTRICT_LABELS: Record<DistrictId, string> = {
   baywalk: 'ROXAS BAYWALK',
   cbd: 'MAYNILA CBD',
   oldtown: 'INTRAMUROS & POBLACION',
+  skyway: 'METRO SKYWAY',
+  port_cove: 'NORTH HARBOR & COVE',
 };
 
 export const WEATHER_LABELS: Record<WeatherPreset, string> = {
@@ -404,6 +433,7 @@ export const VEHICLE_LABELS: Record<VehicleType, string> = {
   jeepney: 'Ornate Jeepney',
   tricycle: 'TODA Tricycle',
   sportscar: 'Coastal GT',
+  police: 'PNP Patrol Cruiser',
 };
 
 export const TELEPORT_PRESETS: Array<{
@@ -447,5 +477,33 @@ export const TELEPORT_PRESETS: Array<{
     district: 'oldtown',
     position: { x: 20, y: 1.2, z: 24 },
     yaw: 0,
+  },
+  {
+    id: 'elevated_skyway',
+    label: 'Elevated Skyway',
+    district: 'skyway',
+    position: { x: 170, y: 10.8, z: -120 },
+    yaw: Math.PI,
+  },
+  {
+    id: 'pasig_bridge',
+    label: 'Pasig Cable Bridge',
+    district: 'port_cove',
+    position: { x: -30, y: 2.0, z: -245 },
+    yaw: Math.PI,
+  },
+  {
+    id: 'port_yard',
+    label: 'Port Container Yard',
+    district: 'port_cove',
+    position: { x: 45, y: 1.4, z: -335 },
+    yaw: -Math.PI * 0.5,
+  },
+  {
+    id: 'tropical_cove',
+    label: 'Tropical Cove',
+    district: 'port_cove',
+    position: { x: -135, y: 1.4, z: -330 },
+    yaw: -Math.PI * 0.35,
   },
 ];

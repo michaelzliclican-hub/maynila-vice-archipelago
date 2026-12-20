@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateCityLayout, getDistrictAt } from '@/world/CityLayout';
+import { generateCityLayout, getDistrictAt, getTrafficLightState } from '@/world/CityLayout';
 
 describe('CityLayout procedural Philippine metropolis', () => {
   it('is deterministic for a given seed', () => {
@@ -11,16 +11,41 @@ describe('CityLayout procedural Philippine metropolis', () => {
     expect(a.palms.length).toBe(b.palms.length);
   });
 
-  it('populates all three iconic districts', () => {
+  it('populates all iconic Phase 1 & Phase 2 districts', () => {
     const layout = generateCityLayout(2026);
     expect(getDistrictAt(-150, 0)).toBe('baywalk');
     expect(getDistrictAt(40, -120)).toBe('cbd');
     expect(getDistrictAt(40, 110)).toBe('oldtown');
+    expect(getDistrictAt(170, 0, 9.2)).toBe('skyway');
+    expect(getDistrictAt(-20, -320)).toBe('port_cove');
 
     expect(layout.buildings.some((b) => b.district === 'cbd')).toBe(true);
     expect(layout.buildings.some((b) => b.district === 'oldtown')).toBe(true);
     expect(layout.palms.length).toBeGreaterThan(20);
     expect(layout.marketStalls.length).toBeGreaterThanOrEqual(8);
+    expect(layout.skyway.deckY).toBeGreaterThan(7);
+    expect(layout.river.zMax).toBeGreaterThan(layout.river.zMin);
+    expect(layout.portContainers.length).toBeGreaterThan(0);
+    expect(layout.tropicalCove.radiusX).toBeGreaterThan(10);
+    expect(layout.tropicalCove.radiusZ).toBeGreaterThan(10);
+    expect(layout.pedestrianRoutes.length).toBeGreaterThan(0);
+    expect(layout.destructibleProps.length).toBeGreaterThan(0);
+  });
+
+  it('cycles shared intersection traffic lights cleanly across 16s', () => {
+    const nsGo = getTrafficLightState(1.0);
+    expect(nsGo.nsGreen).toBe(true);
+    expect(nsGo.ewRed).toBe(true);
+
+    const nsAmber = getTrafficLightState(6.8);
+    expect(nsAmber.nsAmber).toBe(true);
+
+    const ewGo = getTrafficLightState(10.0);
+    expect(ewGo.ewGreen).toBe(true);
+    expect(ewGo.nsRed).toBe(true);
+
+    const ewAmber = getTrafficLightState(15.0);
+    expect(ewAmber.ewAmber).toBe(true);
   });
 
   it('has a fully connected road graph with zero dead-end nodes', () => {
@@ -50,12 +75,13 @@ describe('CityLayout procedural Philippine metropolis', () => {
     }
   });
 
-  it('spawns player and hero jeepney/tricycle/sportscar cleanly on land', () => {
+  it('spawns player and hero jeepney/tricycle/sportscar/police cleanly on land', () => {
     const layout = generateCityLayout(2026);
     expect(layout.playerSpawn.position.x).toBeGreaterThan(layout.shoreX);
     const types = new Set(layout.vehicleSpawns.map((v) => v.type));
     expect(types.has('jeepney')).toBe(true);
     expect(types.has('tricycle')).toBe(true);
     expect(types.has('sportscar')).toBe(true);
+    expect(types.has('police')).toBe(true);
   });
 });

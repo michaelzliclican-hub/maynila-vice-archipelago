@@ -27,6 +27,8 @@ export class InputManager {
   private onHorn?: () => void;
   private onFlip?: () => void;
   private onToggleSunglasses?: () => void;
+  private onAddWantedStar?: () => void;
+  private onClearWanted?: () => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -37,6 +39,8 @@ export class InputManager {
       onHorn?: () => void;
       onFlip?: () => void;
       onToggleSunglasses?: () => void;
+      onAddWantedStar?: () => void;
+      onClearWanted?: () => void;
     } = {},
   ) {
     this.canvas = canvas;
@@ -46,6 +50,8 @@ export class InputManager {
     this.onHorn = callbacks.onHorn;
     this.onFlip = callbacks.onFlip;
     this.onToggleSunglasses = callbacks.onToggleSunglasses;
+    this.onAddWantedStar = callbacks.onAddWantedStar;
+    this.onClearWanted = callbacks.onClearWanted;
 
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -72,6 +78,17 @@ export class InputManager {
     }
 
     if (isTypingTarget(document.activeElement)) {
+      return;
+    }
+
+    if (e.code === 'F2') {
+      e.preventDefault();
+      this.onAddWantedStar?.();
+      return;
+    }
+    if (e.code === 'F3') {
+      e.preventDefault();
+      this.onClearWanted?.();
       return;
     }
 

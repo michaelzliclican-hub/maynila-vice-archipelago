@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { CityLayout } from './CityLayout';
+import { getTrafficLightState, type CityLayout } from './CityLayout';
 import type { MaterialRegistry } from '@/rendering/tslMaterials';
 import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
 
@@ -1700,29 +1700,76 @@ export function buildCity(
   };
 
   // =========================================================================
-  // 1. GROUND LANDMASS SLAB (x >= shoreX) + RAPIER COLLIDER
+  // 1. GROUND LANDMASS SLAB (x >= shoreX) + RAPIER COLLIDER (extended for Phase 2 Port & Cove)
   // =========================================================================
   const landW = 460;
-  const landD = 620;
+  const landD = 760;
   const landCX = layout.shoreX + landW * 0.5;
+  const landCZ = -80;
   const landGeo = trackGeo(new THREE.BoxGeometry(landW, 4, landD));
   const landMesh = new THREE.Mesh(landGeo, materials.groundMaterial);
-  landMesh.position.set(landCX, -2, 0);
+  landMesh.position.set(landCX, -2, landCZ);
   landMesh.receiveShadow = true;
   group.add(landMesh);
 
-  const landBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(landCX, -2, 0));
+  const landBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(landCX, -2, landCZ));
   world.createCollider(RAPIER.ColliderDesc.cuboid(landW * 0.5, 2, landD * 0.5).setFriction(0.95), landBody);
 
   // =========================================================================
-  // 2. MANILA BAY ANIMATED OCEAN PLANE
+  // 2. MANILA BAY ANIMATED OCEAN PLANE + PASIG RIVER CHANNEL
   // =========================================================================
-  const oceanGeo = trackGeo(new THREE.PlaneGeometry(520, 920, 48, 48));
+  const oceanGeo = trackGeo(new THREE.PlaneGeometry(520, 1080, 48, 48));
   oceanGeo.rotateX(-Math.PI * 0.5);
   const oceanMesh = new THREE.Mesh(oceanGeo, materials.oceanMaterial);
-  oceanMesh.position.set(layout.shoreX - 245, -1.65, 0);
+  oceanMesh.position.set(layout.shoreX - 245, -1.65, -75);
   oceanMesh.receiveShadow = true;
   group.add(oceanMesh);
+
+  // Pasig-style river surface cutting west-to-east north of BGC/CBD (bridges sit flush above it)
+  const riverW = layout.river.xMax - layout.river.xMin;
+  const riverD = layout.river.zMax - layout.river.zMin;
+  const riverCX = (layout.river.xMin + layout.river.xMax) * 0.5;
+  const riverCZ = (layout.river.zMin + layout.river.zMax) * 0.5;
+  const riverMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#184b5c',
+      roughness: 0.14,
+      metalness: 0.65,
+    }),
+  );
+  const riverWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(riverW, riverD, 16, 4)), riverMat);
+  riverWater.rotation.x = -Math.PI * 0.5;
+  riverWater.position.set(riverCX, 0.025, riverCZ);
+  riverWater.receiveShadow = true;
+  group.add(riverWater);
+
+  // Riverbank concrete embankments (leave clean roadway openings at both Pasig bridges)
+  const bankMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: PALETTE.weatheredConcrete,
+      roughness: 0.88,
+      metalness: 0.04,
+    }),
+  );
+  const bridgeHalfGap = layout.river.bridgeWidth * 0.5 + 0.6;
+  const sortedBridgeXs = [...layout.river.bridgeXs].sort((a, b) => a - b);
+  const bankSpans: Array<[number, number]> = [];
+  let spanStart = layout.river.xMin;
+  for (const bx of sortedBridgeXs) {
+    if (bx - bridgeHalfGap > spanStart) bankSpans.push([spanStart, bx - bridgeHalfGap]);
+    spanStart = Math.max(spanStart, bx + bridgeHalfGap);
+  }
+  if (layout.river.xMax > spanStart) bankSpans.push([spanStart, layout.river.xMax]);
+  for (const bz of [layout.river.zMin, layout.river.zMax]) {
+    for (const [x0, x1] of bankSpans) {
+      const segW = x1 - x0;
+      const bank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(segW, 0.55, 1.8)), bankMat);
+      bank.position.set((x0 + x1) * 0.5, 0.22, bz);
+      bank.receiveShadow = true;
+      bank.castShadow = true;
+      group.add(bank);
+    }
+  }
 
   // =========================================================================
   // 3. ROXAS BAYWALK PROMENADE, WEATHERED SEAWALL, BENCHES & STREET FOOD CARTS
@@ -3626,12 +3673,16 @@ export function buildCity(
     const archIdx = p.leanAngle < 0.16 ? 0 : p.leanAngle < 0.24 ? 1 : 2;
     const arch = trunkArchetypes[archIdx];
     const scale = p.height / PALM_REF_H;
-    const surfaceY = p.x < -140 ? PROM_Y : PLAZA_Y;
+    const isBeachPalm = p.z < -300;
+    const surfaceY = isBeachPalm ? 0.03 : p.x < -140 ? PROM_Y : PLAZA_Y;
     const baseY = surfaceY - 0.04;
 
     arch.bucket.pushTRS(p.x, baseY, p.z, 0, p.leanDir, 0, scale, scale, scale);
-    palmRingBucket.pushTRS(p.x, surfaceY, p.z);
-    palmSoilBucket.pushTRS(p.x, surfaceY, p.z);
+    // Natural sandy beach palms grow straight out of sand without concrete street-planter rings
+    if (!isBeachPalm) {
+      palmRingBucket.pushTRS(p.x, surfaceY, p.z);
+      palmSoilBucket.pushTRS(p.x, surfaceY, p.z);
+    }
 
     const tipWorld = arch.tipLocal
       .clone()
@@ -4186,6 +4237,295 @@ export function buildCity(
   addInstanced(wireBucket.build(wireSegGeo, wireMat));
 
   // =========================================================================
+  // PHASE 2 LANDMARKS: ELEVATED SKYWAY, PASIG CABLE BRIDGE, PORT & COVE
+  // =========================================================================
+  {
+    const sky = layout.skyway;
+    const deckLen = sky.zStart - sky.zEnd;
+    const deckCZ = (sky.zStart + sky.zEnd) * 0.5;
+    const skyConcreteMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#8f8c84',
+        roughness: 0.85,
+        metalness: 0.06,
+      }),
+    );
+    const skyBarrierMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#b4afa4',
+        roughness: 0.78,
+        metalness: 0.05,
+      }),
+    );
+    const skyYellowMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#d4a33a',
+        roughness: 0.55,
+      }),
+    );
+
+    const deckThick = 1.2;
+    const deckMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sky.width, deckThick, deckLen)),
+      materials.roadMaterial,
+    );
+    deckMesh.position.set(sky.x, sky.deckY - deckThick * 0.5, deckCZ);
+    deckMesh.castShadow = true;
+    deckMesh.receiveShadow = true;
+    group.add(deckMesh);
+
+    const deckBody = world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(sky.x, sky.deckY - deckThick * 0.5, deckCZ),
+    );
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(sky.width * 0.5, deckThick * 0.5, deckLen * 0.5).setFriction(0.95),
+      deckBody,
+    );
+
+    for (const side of [-1, 1]) {
+      const bx = sky.x + side * (sky.width * 0.5 - 0.35);
+      const bar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.65, 1.05, deckLen)),
+        skyBarrierMat,
+      );
+      bar.position.set(bx, sky.deckY + 0.52, deckCZ);
+      bar.castShadow = true;
+      group.add(bar);
+
+      const bBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation(bx, sky.deckY + 0.52, deckCZ),
+      );
+      world.createCollider(RAPIER.ColliderDesc.cuboid(0.35, 0.55, deckLen * 0.5), bBody);
+    }
+
+    const sDashGeo = trackGeo(new THREE.BoxGeometry(0.26, 0.04, 6.5));
+    for (let z = sky.zEnd + 10; z <= sky.zStart - 10; z += 16) {
+      const dash = new THREE.Mesh(sDashGeo, skyYellowMat);
+      dash.position.set(sky.x, sky.deckY + 0.03, z);
+      group.add(dash);
+    }
+
+    for (const pz of sky.pierZs) {
+      for (const side of [-1, 1]) {
+        const px = sky.x + side * 6.2;
+        const pier = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.85, 1.0, sky.deckY - deckThick, 10)),
+          skyConcreteMat,
+        );
+        pier.position.set(px, (sky.deckY - deckThick) * 0.5, pz);
+        pier.castShadow = true;
+        pier.receiveShadow = true;
+        group.add(pier);
+      }
+      const cap = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(sky.width + 1.2, 1.1, 2.2)),
+        skyConcreteMat,
+      );
+      cap.position.set(sky.x, sky.deckY - deckThick - 0.55, pz);
+      cap.castShadow = true;
+      group.add(cap);
+    }
+
+    const buildSkyRamp = (zEdge: number, length: number, dirSign: number) => {
+      const slopeAngle = Math.atan2(sky.deckY, length);
+      const slabLen = Math.hypot(length, sky.deckY);
+      const cz = zEdge + dirSign * (length * 0.5);
+      const cy = sky.deckY * 0.5 - 0.35;
+      const rotX = dirSign > 0 ? slopeAngle : -slopeAngle;
+
+      const rampMesh = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(sky.width, 0.8, slabLen)),
+        materials.roadMaterial,
+      );
+      rampMesh.position.set(sky.x, cy, cz);
+      rampMesh.rotation.x = rotX;
+      rampMesh.castShadow = true;
+      rampMesh.receiveShadow = true;
+      group.add(rampMesh);
+
+      const qX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rotX);
+      const rBody = world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed()
+          .setTranslation(sky.x, cy, cz)
+          .setRotation({ x: qX.x, y: qX.y, z: qX.z, w: qX.w }),
+      );
+      world.createCollider(
+        RAPIER.ColliderDesc.cuboid(sky.width * 0.5, 0.4, slabLen * 0.5).setFriction(0.95),
+        rBody,
+      );
+
+      for (const side of [-1, 1]) {
+        const curb = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.55, 0.9, slabLen)),
+          skyYellowMat,
+        );
+        curb.position.set(sky.x + side * (sky.width * 0.5 - 0.28), cy + 0.5, cz);
+        curb.rotation.x = rotX;
+        group.add(curb);
+      }
+    };
+    buildSkyRamp(sky.zStart, sky.southRampLength, 1);
+    buildSkyRamp(sky.zEnd, sky.northRampLength, -1);
+
+    const archMat = trackMat(new THREE.MeshStandardMaterial({ color: '#134e32', roughness: 0.55 }));
+    const signBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sky.width + 1.5, 2.2, 0.65)), archMat);
+    signBeam.position.set(sky.x, sky.deckY + 6.6, -55);
+    group.add(signBeam);
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 7.6, 0.45)), skyConcreteMat);
+      leg.position.set(sky.x + side * (sky.width * 0.5 + 0.2), sky.deckY + 3.8, -55);
+      group.add(leg);
+    }
+  }
+
+  // --- Pasig Cable-Stayed Bridge (Twin A-Pylons & Tensioned Stay Cables) ---
+  {
+    const bx = layout.river.mainBridgeX;
+    const bridgeZ = (layout.river.zMin + layout.river.zMax) * 0.5;
+    const pylonMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#dedad2',
+        roughness: 0.72,
+        metalness: 0.08,
+      }),
+    );
+    const cableMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#cfd5dc',
+        roughness: 0.35,
+        metalness: 0.85,
+      }),
+    );
+
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.7, 38, 2.2)), pylonMat);
+      leg.position.set(bx + side * 8.2, 18, bridgeZ);
+      leg.rotation.z = side * 0.14;
+      leg.castShadow = true;
+      group.add(leg);
+    }
+    const crossBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13.8, 1.8, 1.9)), pylonMat);
+    crossBeam.position.set(bx, 22, bridgeZ);
+    group.add(crossBeam);
+
+    const cableAnchorZs = [-38, -28, -18, 18, 28, 38];
+    for (const side of [-1, 1]) {
+      const topX = bx + side * 5.8;
+      const topY = 34;
+      for (const dz of cableAnchorZs) {
+        const endX = bx + side * 8.6;
+        const endY = 0.6;
+        const endZ = bridgeZ + dz;
+        const start = new THREE.Vector3(topX, topY - Math.abs(dz) * 0.16, bridgeZ);
+        const end = new THREE.Vector3(endX, endY, endZ);
+        const dir = new THREE.Vector3().subVectors(end, start);
+        const len = dir.length();
+        const cable = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.08, len, 6)), cableMat);
+        cable.position.copy(start).addScaledVector(dir, 0.5);
+        cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        group.add(cable);
+      }
+    }
+
+    for (const bridgeX of layout.river.bridgeXs) {
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.55, 1.15, layout.river.zMax - layout.river.zMin + 12)),
+          pylonMat,
+        );
+        rail.position.set(bridgeX + side * (layout.river.bridgeWidth * 0.5 + 0.35), 0.62, bridgeZ);
+        rail.castShadow = true;
+        group.add(rail);
+      }
+    }
+  }
+
+  // --- North Harbor Port Container Yard & Industrial Gantry Cranes ---
+  {
+    const containerGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const containerMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.62,
+        metalness: 0.38,
+      }),
+    );
+    const cBucket = new InstanceBucket();
+    for (const c of layout.portContainers) {
+      cBucket.pushTRS(c.x, c.y, c.z, 0, c.rotY, 0, c.w, c.h, c.d, c.color);
+      const cBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(c.x, c.y, c.z));
+      world.createCollider(RAPIER.ColliderDesc.cuboid(c.w * 0.5, c.h * 0.5, c.d * 0.5), cBody);
+    }
+    const cMesh = cBucket.build(containerGeo, containerMat, { castShadow: true, receiveShadow: true });
+    if (cMesh) group.add(cMesh);
+
+    const craneMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#9c2c24', roughness: 0.48, metalness: 0.55 }),
+    );
+    const craneDarkMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#2b3036', roughness: 0.6, metalness: 0.5 }),
+    );
+    for (const crane of layout.portCranes) {
+      const cg = new THREE.Group();
+      cg.position.set(crane.x, 0, crane.z);
+      cg.rotation.y = crane.rotY;
+      for (const sx of [-5.5, 5.5]) {
+        for (const sz of [-4.5, 4.5]) {
+          const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 28, 1.1)), craneMat);
+          leg.position.set(sx, 14, sz);
+          leg.castShadow = true;
+          cg.add(leg);
+        }
+      }
+      const girder = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13, 1.8, 10.5)), craneMat);
+      girder.position.set(0, 27.5, 0);
+      cg.add(girder);
+      const boom = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, 1.8, 42)), craneMat);
+      boom.position.set(0, 25.5, 12);
+      boom.castShadow = true;
+      cg.add(boom);
+      const cab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 2.8, 3.6)), craneDarkMat);
+      cab.position.set(0, 23.2, 4);
+      cg.add(cab);
+      group.add(cg);
+    }
+  }
+
+  // --- Tropical Cove Sandy Beach & Coastal Boulders ---
+  {
+    const cove = layout.tropicalCove;
+    const sandMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#c9b38c',
+        roughness: 0.94,
+        metalness: 0.01,
+      }),
+    );
+    const sandGeo = trackGeo(new THREE.CylinderGeometry(1, 1.06, 0.28, 24));
+    const sandMesh = new THREE.Mesh(sandGeo, sandMat);
+    sandMesh.scale.set(cove.radiusX, 1, cove.radiusZ);
+    sandMesh.position.set(cove.cx, 0.06, cove.cz);
+    sandMesh.receiveShadow = true;
+    group.add(sandMesh);
+
+    const boulderMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#635d55',
+        roughness: 0.9,
+        metalness: 0.04,
+      }),
+    );
+    for (const b of cove.boulders) {
+      const rock = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(b.r, 0)), boulderMat);
+      rock.position.set(b.x, b.r * 0.42, b.z);
+      rock.scale.set(1.2, 0.72, 1.0);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      group.add(rock);
+    }
+  }
+
+  // =========================================================================
   // 16. LIVE ANIMATION (TRAFFIC SIGNAL CYCLE, PALM SWAY, WHEEL, NIGHT GLOW)
   // =========================================================================
   let elapsed = 0;
@@ -4203,23 +4543,17 @@ export function buildCity(
       // Gentle tropical Manila Bay breeze swaying all instanced coconut palm crowns
       updatePalmCrowns(elapsed);
 
-      // Realistic 16-second Metro Manila intersection traffic light phase cycle
-      const cycle = elapsed % 16.0;
+      // Shared 16-second Metro Manila intersection traffic light phase cycle (synced with TrafficSystem!)
+      const tl = getTrafficLightState(elapsed);
       const onIntensity = 3.2 + nightFactor * 2.6;
       const offIntensity = 0.04;
-      const nsGreen = cycle < 6.2;
-      const nsAmber = cycle >= 6.2 && cycle < 7.6;
-      const nsRed = cycle >= 7.6;
-      const ewGreen = cycle >= 8.2 && cycle < 14.4;
-      const ewAmber = cycle >= 14.4 && cycle < 15.8;
-      const ewRed = cycle < 8.2 || cycle >= 15.8;
 
-      nsGreenMat.emissiveIntensity = nsGreen ? onIntensity : offIntensity;
-      nsAmberMat.emissiveIntensity = nsAmber ? onIntensity : offIntensity;
-      nsRedMat.emissiveIntensity = nsRed ? onIntensity : offIntensity;
-      ewGreenMat.emissiveIntensity = ewGreen ? onIntensity : offIntensity;
-      ewAmberMat.emissiveIntensity = ewAmber ? onIntensity : offIntensity;
-      ewRedMat.emissiveIntensity = ewRed ? onIntensity : offIntensity;
+      nsGreenMat.emissiveIntensity = tl.nsGreen ? onIntensity : offIntensity;
+      nsAmberMat.emissiveIntensity = tl.nsAmber ? onIntensity : offIntensity;
+      nsRedMat.emissiveIntensity = tl.nsRed ? onIntensity : offIntensity;
+      ewGreenMat.emissiveIntensity = tl.ewGreen ? onIntensity : offIntensity;
+      ewAmberMat.emissiveIntensity = tl.ewAmber ? onIntensity : offIntensity;
+      ewRedMat.emissiveIntensity = tl.ewRed ? onIntensity : offIntensity;
 
       // Blink skyscraper aviation red beacons
       const pulse = Math.sin(elapsed * 3.8) > 0.25 ? 3.5 : 0.3;

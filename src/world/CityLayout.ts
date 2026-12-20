@@ -77,6 +77,85 @@ export interface VehicleSpawnSpec {
   isHero?: boolean;
 }
 
+export interface SkywaySpec {
+  x: number;
+  deckY: number;
+  width: number;
+  zStart: number; // south edge of flat elevated deck
+  zEnd: number;   // north edge of flat elevated deck
+  southRampLength: number;
+  northRampLength: number;
+  pierZs: number[];
+}
+
+export interface RiverSpec {
+  zMin: number;
+  zMax: number;
+  xMin: number;
+  xMax: number;
+  waterY: number;
+  bridgeXs: number[];
+  mainBridgeX: number;
+  bridgeWidth: number;
+}
+
+export interface PortContainerSpec {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  color: string;
+  rotY: number;
+}
+
+export interface PortCraneSpec {
+  x: number;
+  z: number;
+  rotY: number;
+}
+
+export interface PedestrianRoute {
+  id: string;
+  district: DistrictId;
+  points: Array<{ x: number; z: number }>;
+}
+
+export type DestructiblePropKind = 'hydrant' | 'cone' | 'crate' | 'bollard' | 'bin';
+
+export interface DestructiblePropSpec {
+  id: string;
+  kind: DestructiblePropKind;
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+export interface TrafficLightState {
+  nsGreen: boolean;
+  nsAmber: boolean;
+  nsRed: boolean;
+  ewGreen: boolean;
+  ewAmber: boolean;
+  ewRed: boolean;
+}
+
+/**
+ * Shared deterministic 16-second Metro Manila intersection traffic light cycle.
+ * Consumed by both CityBuilder (visual LEDs) and TrafficSystem (AI yielding).
+ */
+export function getTrafficLightState(elapsedSec: number): TrafficLightState {
+  const cycle = ((elapsedSec % 16.0) + 16.0) % 16.0;
+  const nsGreen = cycle < 6.2;
+  const nsAmber = cycle >= 6.2 && cycle < 7.6;
+  const nsRed = cycle >= 7.6;
+  const ewGreen = cycle >= 8.2 && cycle < 14.4;
+  const ewAmber = cycle >= 14.4 && cycle < 15.8;
+  const ewRed = cycle < 8.2 || cycle >= 15.8;
+  return { nsGreen, nsAmber, nsRed, ewGreen, ewAmber, ewRed };
+}
+
 export interface CityLayout {
   seed: number;
   worldBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -98,9 +177,18 @@ export interface CityLayout {
   pier: { minX: number; maxX: number; minZ: number; maxZ: number; wheelX: number; wheelZ: number };
   playerSpawn: { position: Vec3; yaw: number };
   vehicleSpawns: VehicleSpawnSpec[];
+  skyway: SkywaySpec;
+  river: RiverSpec;
+  portContainers: PortContainerSpec[];
+  portCranes: PortCraneSpec[];
+  tropicalCove: { cx: number; cz: number; radiusX: number; radiusZ: number; boulders: Array<{ x: number; z: number; r: number }> };
+  pedestrianRoutes: PedestrianRoute[];
+  destructibleProps: DestructiblePropSpec[];
 }
 
-export function getDistrictAt(x: number, z: number): DistrictId {
+export function getDistrictAt(x: number, z: number, y = 0): DistrictId {
+  if (y >= 6.5 && Math.abs(x - 170) <= 14 && z >= -265 && z <= 205) return 'skyway';
+  if (z < -235) return 'port_cove';
   if (x < -102) return 'baywalk';
   if (z < -10) return 'cbd';
   return 'oldtown';
@@ -572,11 +660,247 @@ export function generateCityLayout(seed = 2026): CityLayout {
       yaw: -Math.PI * 0.4,
       colorIndex: 1,
     },
+    {
+      id: 'hero-police',
+      type: 'police',
+      label: 'PNP Patrol Unit #01',
+      position: { x: -122, y: 1.3, z: -26 },
+      yaw: Math.PI,
+      colorIndex: 0,
+      isHero: true,
+    },
   ];
+
+  // --- Phase 2: Elevated Metro Skyway (running above East Ring Road x = 170) ---
+  const skyway: SkywaySpec = {
+    x: 170,
+    deckY: 9.2,
+    width: 14,
+    zStart: 135,
+    zEnd: -195,
+    southRampLength: 62,
+    northRampLength: 62,
+    pierZs: [120, 65, 10, -45, -100, -155, -190],
+  };
+
+  // --- Phase 2: Pasig-Style River & Twin Cable-Stayed Bridges ---
+  const river: RiverSpec = {
+    zMin: -292,
+    zMax: -236,
+    xMin: -175,
+    xMax: 235,
+    waterY: -1.15,
+    bridgeXs: [-30, 70],
+    mainBridgeX: -30,
+    bridgeWidth: 16,
+  };
+
+  // North Harbor connecting road segments (rendered on top of extended landmass)
+  roads.push(
+    {
+      id: 'ew-port',
+      axis: 'x',
+      x: 20,
+      z: -335,
+      length: 320,
+      width: 16,
+      name: 'North Harbor Quay Blvd',
+    },
+    {
+      id: 'bridge-main',
+      axis: 'z',
+      x: -30,
+      z: -272,
+      length: 132,
+      width: 16,
+      name: 'Pasig Cable Bridge',
+    },
+    {
+      id: 'bridge-east',
+      axis: 'z',
+      x: 70,
+      z: -272,
+      length: 132,
+      width: 16,
+      name: 'East Port Bridge',
+    },
+  );
+
+  // Connect roadNodes seamlessly across both bridges to the North Harbor loop (zero dead ends!)
+  addNode('port-w-east', -30, -335 + laneOff);
+  addNode('port-w-west', -30, -335 - laneOff);
+  addNode('port-e-east', 70, -335 + laneOff);
+  addNode('port-e-west', 70, -335 - laneOff);
+  addNode('port-w-north', -30 + laneOff, -335);
+  addNode('port-w-south', -30 - laneOff, -335);
+  addNode('port-e-north', 70 + laneOff, -335);
+  addNode('port-e-south', 70 - laneOff, -335);
+  // Extend existing Ayala (i=1, j=0) & Intramuros (i=2, j=0) northward across bridges
+  connect(`n-1-0-north`, 'port-w-north');
+  connect('port-w-north', 'port-w-east');
+  connect('port-w-east', 'port-e-east');
+  connect('port-e-east', 'port-e-south');
+  connect('port-e-south', `n-2-0-south`);
+  connect(`n-2-0-north`, 'port-e-north');
+  connect('port-e-north', 'port-e-west');
+  connect('port-e-west', 'port-w-west');
+  connect('port-w-west', 'port-w-south');
+  connect('port-w-south', `n-1-0-south`);
+  // Refresh roadNodes snapshot so TrafficSystem and tests include the new North Harbor loop nodes
+  roadNodes.length = 0;
+  roadNodes.push(...nodeMap.values());
+
+  // --- Phase 2: North Harbor Port Container Yard & Gantry Cranes ---
+  const containerColors = ['#1d4f6e', '#8f392d', '#2b593c', '#a36b2c', '#45515e'];
+  const portContainers: PortContainerSpec[] = [];
+  let cIdx = 0;
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 5; col++) {
+      const cx = -10 + col * 30;
+      const cz = -362 - row * 11.5;
+      const stackH = 1 + ((row + col + cIdx) % 3);
+      for (let s = 0; s < stackH; s++) {
+        portContainers.push({
+          x: cx,
+          y: 1.3 + s * 2.62,
+          z: cz,
+          w: 12.2,
+          h: 2.6,
+          d: 2.55,
+          color: containerColors[(cIdx + s) % containerColors.length],
+          rotY: 0,
+        });
+      }
+      cIdx++;
+    }
+  }
+  const portCranes: PortCraneSpec[] = [
+    { x: 18, z: -306, rotY: 0 },
+    { x: 118, z: -306, rotY: 0 },
+  ];
+
+  // --- Phase 2: Tropical Cove Sandy Beach & Coastal Boulders ---
+  const tropicalCove = {
+    cx: -140,
+    cz: -348,
+    radiusX: 38,
+    radiusZ: 46,
+    boulders: [
+      { x: -168, z: -316, r: 2.4 },
+      { x: -162, z: -332, r: 1.7 },
+      { x: -170, z: -362, r: 3.0 },
+      { x: -158, z: -380, r: 2.2 },
+      { x: -120, z: -382, r: 1.9 },
+      { x: -108, z: -318, r: 1.5 },
+    ],
+  };
+
+  // Add leaning beach palms to the cove
+  for (const [px, pz, h] of [
+    [-156, -322, 10.5],
+    [-148, -342, 11.8],
+    [-154, -365, 9.8],
+    [-126, -368, 11.2],
+    [-118, -330, 10.2],
+  ] as const) {
+    palms.push({
+      x: px,
+      z: pz,
+      height: h,
+      leanAngle: 0.24,
+      leanDir: -Math.PI * 0.48,
+    });
+  }
+
+  // --- Phase 2: Living Sidewalk Pedestrian Routes (closed loops, clear of road lanes) ---
+  const pedestrianRoutes: PedestrianRoute[] = [
+    {
+      id: 'baywalk-north',
+      district: 'baywalk',
+      points: [
+        { x: -156, z: -150 },
+        { x: -156, z: 140 },
+        { x: -166, z: 140 },
+        { x: -166, z: -150 },
+      ],
+    },
+    {
+      id: 'baywalk-inner',
+      district: 'baywalk',
+      points: [
+        { x: -146, z: -80 },
+        { x: -146, z: 120 },
+        { x: -151, z: 120 },
+        { x: -151, z: -80 },
+      ],
+    },
+    {
+      id: 'cbd-sidewalk',
+      district: 'cbd',
+      points: [
+        { x: -18, z: -22 },
+        { x: 58, z: -22 },
+        { x: 58, z: -98 },
+        { x: -18, z: -98 },
+      ],
+    },
+    {
+      id: 'oldtown-plaza',
+      district: 'oldtown',
+      points: [
+        { x: -8, z: 22 },
+        { x: 46, z: 22 },
+        { x: 46, z: 62 },
+        { x: -8, z: 62 },
+      ],
+    },
+    {
+      id: 'cove-stroll',
+      district: 'port_cove',
+      points: [
+        { x: -148, z: -315 },
+        { x: -148, z: -372 },
+        { x: -124, z: -372 },
+        { x: -124, z: -315 },
+      ],
+    },
+  ];
+
+  // --- Phase 2: Destructible Street Props (hydrants, cones, crates, bollards, bins) ---
+  const destructibleProps: DestructiblePropSpec[] = [];
+  let propIdx = 0;
+  const addProp = (kind: DestructiblePropKind, x: number, z: number, yaw = 0) => {
+    destructibleProps.push({ id: `prop-${propIdx++}`, kind, x, z, yaw });
+  };
+  // Roxas Baywalk curb hydrants, bollards & cones (right next to sidewalk edges, safe to smash!)
+  for (let z = -140; z <= 140; z += 40) {
+    addProp(z % 80 === 0 ? 'hydrant' : 'bin', -141.4, z + 6, 0);
+    addProp('bollard', -141.2, z - 8, 0);
+  }
+  // Cones framing the Baywalk ramp & Skyway ramp approaches
+  for (let i = 0; i < 4; i++) {
+    addProp('cone', -134 + i * 2.6, -58, 0);
+    addProp('cone', 6 + i * 2.8, -116, 0);
+  }
+  // BGC CBD curb hydrants & bins
+  for (const x of [-42, -18, 58, 82]) {
+    addProp('hydrant', x, -21.2, 0);
+    addProp('bin', x, -99.2, Math.PI * 0.5);
+  }
+  // Poblacion Market crates & cones around plaza corners
+  for (let i = 0; i < 6; i++) {
+    addProp('crate', -10 + i * 11, 20.5, (i * 0.4) % Math.PI);
+    addProp('crate', -8 + i * 10, 64.5, (i * 0.7) % Math.PI);
+  }
+  // Port Yard crates & hazard cones
+  for (let i = 0; i < 5; i++) {
+    addProp('crate', -20 + i * 24, -325, 0.25);
+    addProp('cone', -16 + i * 24, -325.8, 0);
+  }
 
   return {
     seed,
-    worldBounds: { minX: -260, maxX: 240, minZ: -260, maxZ: 250 },
+    worldBounds: { minX: -260, maxX: 240, minZ: -420, maxZ: 250 },
     shoreX,
     promenadeMinX,
     promenadeMaxX,
@@ -595,5 +919,12 @@ export function generateCityLayout(seed = 2026): CityLayout {
     pier,
     playerSpawn,
     vehicleSpawns,
+    skyway,
+    river,
+    portContainers,
+    portCranes,
+    tropicalCove,
+    pedestrianRoutes,
+    destructibleProps,
   };
 }

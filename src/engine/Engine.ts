@@ -64,6 +64,9 @@ import { generateCityLayout, getDistrictAt, type CityLayout } from '@/world/City
 import { DrivableVehicle } from '@/gameplay/VehicleController';
 import { PlayerController } from '@/gameplay/PlayerController';
 import { TrafficSystem } from '@/gameplay/TrafficSystem';
+import { PedestrianSystem } from '@/gameplay/PedestrianSystem';
+import { DestructiblePropsSystem } from '@/gameplay/DestructiblePropsSystem';
+import { WantedSystem } from '@/gameplay/WantedSystem';
 import { commandBus, useGameStore } from '@/state/gameStore';
 
 const FIXED_DT = 1 / 60;
@@ -99,6 +102,9 @@ export class MaynilaEngine {
   private city!: BuiltCity;
   private player!: PlayerController;
   private traffic!: TrafficSystem;
+  private pedestrians!: PedestrianSystem;
+  private props!: DestructiblePropsSystem;
+  private wanted!: WantedSystem;
   private input!: InputManager;
   private audio = new AudioEngine();
   private vehicles: DrivableVehicle[] = [];
@@ -225,6 +231,9 @@ export class MaynilaEngine {
     );
 
     this.traffic = new TrafficSystem(this.scene, this.layout, this.textures, 18);
+    this.pedestrians = new PedestrianSystem(this.scene, this.layout, 36);
+    this.props = new DestructiblePropsSystem(this.scene, this.layout);
+    this.wanted = new WantedSystem(this.scene, this.textures);
     this.applyEntityGraphicsSettings();
 
     this.input = new InputManager(this.canvas, {
@@ -240,6 +249,12 @@ export class MaynilaEngine {
       onHorn: () => commandBus.dispatch({ type: 'HONK_HORN' }),
       onFlip: () => commandBus.dispatch({ type: 'FLIP_VEHICLE' }),
       onToggleSunglasses: () => commandBus.dispatch({ type: 'TOGGLE_SUNGLASSES' }),
+      onAddWantedStar: () => {
+        const cur = this.wanted.getState().stars;
+        const next = Math.min(5, cur + 1) as 0 | 1 | 2 | 3 | 4 | 5;
+        commandBus.dispatch({ type: 'SET_WANTED_LEVEL', stars: next });
+      },
+      onClearWanted: () => commandBus.dispatch({ type: 'CLEAR_WANTED' }),
     });
 
     // Launch Frame 1 seated directly behind the wheel of hero Coastal GT on Roxas Baywalk Blvd!
@@ -283,7 +298,14 @@ export class MaynilaEngine {
         activeVehicleType: this.player.activeVehicle?.type ?? null,
         speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? 0,
         vehicleCount: this.vehicles.length,
-        district: getDistrictAt(this.player.position.x, this.player.position.z),
+        district: getDistrictAt(
+          this.player.position.x,
+          this.player.position.z,
+          this.player.position.y,
+        ),
+        wanted: this.wanted.getState(),
+        propsBroken: this.props.getBrokenCount(),
+        pedestrianCount: this.pedestrians.getCount(),
       }),
       enterNearestVehicle: () => {
         const nearest = this.vehicles[0];
@@ -390,6 +412,8 @@ export class MaynilaEngine {
       v.setContactShadowVisible?.(this.graphics.contactShadows);
     }
     this.traffic?.setContactShadowsVisible?.(this.graphics.contactShadows);
+    this.pedestrians?.setContactShadowsVisible?.(this.graphics.contactShadows);
+    this.wanted?.setContactShadowsVisible?.(this.graphics.contactShadows);
     this.player?.setContactShadowVisible?.(this.graphics.contactShadows);
   }
 
@@ -1042,7 +1066,38 @@ export class MaynilaEngine {
           summary: 'Updated graphics settings',
         };
       }
+      case 'SET_WANTED_LEVEL': {
+        this.audio.unlock();
+        this.wanted.setStars(cmd.stars, this.player.position);
+        this.ensureSceneGeometryNormals();
+        store.showToast(
+          cmd.stars === 0 ? 'Wanted Level Cleared' : `WANTED: ${'★'.repeat(cmd.stars)}`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'ADD_WANTED_HEAT': {
+        const nextStars = this.wanted.addHeat(cmd.amount, this.player.position);
+        this.ensureSceneGeometryNormals();
+        store.showToast(`Heat +${cmd.amount} (${nextStars}★)`);
+        this.syncUIState();
+        return;
+      }
+      case 'CLEAR_WANTED': {
+        this.wanted.clear();
+        store.showToast('Police pursuit evaded');
+        this.syncUIState();
+        return;
+      }
+      case 'RESET_PROPS': {
+        this.props.resetAll();
+        store.showToast('Street props restored');
+        this.syncUIState();
+        return;
+      }
       case 'RESET_WORLD': {
+        this.wanted.clear();
+        this.props.resetAll();
         while (this.vehicles.length > 0) {
           const v = this.vehicles.pop();
           if (this.player.activeVehicle === v) this.player.exitVehicle();
@@ -1242,7 +1297,34 @@ export class MaynilaEngine {
             .showToast(`Driving ${this.player.activeVehicle?.label ?? 'Vehicle'}`);
         }
         this.world.step();
-        this.traffic.update(FIXED_DT, this.player.position, atmo.nightFactor);
+        const playerSpeed = this.player.activeVehicle?.getSpeedKmh() ?? 0;
+        const wantedState = this.wanted.getState();
+        this.traffic.update(
+          FIXED_DT,
+          this.player.position,
+          atmo.nightFactor,
+          this.elapsed,
+          wantedState.stars > 0,
+        );
+        this.pedestrians.update(
+          FIXED_DT,
+          this.player.position,
+          playerSpeed,
+          atmo.rainIntensity,
+          wantedState.stars > 0,
+        );
+        this.props.update(
+          FIXED_DT,
+          this.player.position,
+          playerSpeed,
+          Boolean(this.player.activeVehicle),
+          (kind) => {
+            this.audio.playCrash();
+            this.wanted.addHeat(kind === 'hydrant' ? 28 : 22, this.player.position);
+            this.ensureSceneGeometryNormals();
+          },
+        );
+        this.wanted.update(FIXED_DT, this.player.position, atmo.nightFactor);
         this.city.update(FIXED_DT, atmo.nightFactor);
       } else {
         this.player.update(FIXED_DT, this.input, this.camera, this.vehicles, this.gameMode, true);
@@ -1251,7 +1333,7 @@ export class MaynilaEngine {
       this.input.endFrame();
     }
 
-    // Smooth per-frame vehicle FX (Monsoon rear-tire water-spray rooster tails + exhaust wisps)
+    // Smooth per-frame vehicle FX (Monsoon rear-tire water-spray rooster tails + exhaust wisps + PNP lightbars)
     if (!this.simPaused) {
       for (const v of this.vehicles) {
         const isActive = v === this.player.activeVehicle;
@@ -1262,6 +1344,9 @@ export class MaynilaEngine {
           isActive,
           isActive ? activeThrottle : 0,
         );
+        if (v.type === 'police') {
+          v.setSirenActive(isActive && this.wanted.getState().stars > 0, this.elapsed);
+        }
       }
     }
 
@@ -1271,6 +1356,8 @@ export class MaynilaEngine {
       speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? 0,
       rainIntensity: atmo.rainIntensity,
       distanceToShore: Math.max(0, this.player.position.x - this.layout.shoreX),
+      wantedStars: this.wanted.getState().stars,
+      nearestPoliceDist: this.wanted.getNearestUnitDistance(this.player.position),
     });
 
     if (this.postProcessing) {
@@ -1318,7 +1405,14 @@ export class MaynilaEngine {
         yaw: v.getYaw(),
         kind: 'vehicle',
         vehicleType: v.type,
-        color: v.type === 'jeepney' ? '#fb923c' : v.type === 'tricycle' ? '#38bdf8' : '#f43f5e',
+        color:
+          v.type === 'jeepney'
+            ? '#fb923c'
+            : v.type === 'tricycle'
+              ? '#38bdf8'
+              : v.type === 'police'
+                ? '#60a5fa'
+                : '#f43f5e',
         label: v.label,
       };
     });
@@ -1331,7 +1425,11 @@ export class MaynilaEngine {
       timeOfDay: this.timeOfDay,
       weather: this.weather,
       rainIntensity: this.rainIntensity,
-      district: getDistrictAt(this.player.position.x, this.player.position.z),
+      district: getDistrictAt(
+        this.player.position.x,
+        this.player.position.z,
+        this.player.position.y,
+      ),
       speedKmh: active ? Math.round(active.getSpeedKmh()) : 0,
       inVehicle: Boolean(active),
       activeVehicleId: active?.id ?? null,
@@ -1349,6 +1447,10 @@ export class MaynilaEngine {
       playerYaw: this.player.yaw,
       vehicleBlips,
       trafficBlips: this.traffic.getBlips(),
+      policeBlips: this.wanted.getPoliceBlips(),
+      wanted: this.wanted.getState(),
+      pedestrianCount: this.pedestrians.getCount(),
+      propsBroken: this.props.getBrokenCount(),
       entities,
     });
   }
@@ -1364,6 +1466,9 @@ export class MaynilaEngine {
     this.input?.dispose();
     this.player?.dispose();
     this.audio.dispose();
+    this.wanted?.dispose();
+    this.props?.dispose();
+    this.pedestrians?.dispose();
     this.traffic?.dispose();
     for (const v of this.vehicles) v.dispose();
     this.streetLights?.dispose();

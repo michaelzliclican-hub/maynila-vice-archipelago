@@ -95,6 +95,8 @@ export function WorldStudioDrawer() {
   const fps = useGameStore((s) => s.fps);
   const rendererBackend = useGameStore((s) => s.rendererBackend);
   const graphics = useGameStore((s) => s.graphics);
+  const wanted = useGameStore((s) => s.wanted);
+  const propsBroken = useGameStore((s) => s.propsBroken);
   const dispatch = useGameStore((s) => s.dispatch);
   const undo = useGameStore((s) => s.undo);
   const getSnapshot = useGameStore((s) => s.getSnapshot);
@@ -132,6 +134,7 @@ export function WorldStudioDrawer() {
     { type: 'jeepney', label: 'Ornate Jeepney', desc: 'Chrome nose & livery', color: 'from-rose-500 to-amber-500' },
     { type: 'tricycle', label: 'TODA Tricycle', desc: 'Sidecar city cruiser', color: 'from-sky-500 to-cyan-400' },
     { type: 'sportscar', label: 'Coastal GT', desc: 'High-speed Baywalk drift', color: 'from-fuchsia-500 to-rose-500' },
+    { type: 'police', label: 'PNP Patrol Cruiser', desc: 'Bullbar & flashing LED bar', color: 'from-blue-600 to-red-500' },
   ];
 
   const handleExportDownload = () => {
@@ -359,6 +362,45 @@ export function WorldStudioDrawer() {
                 <span className={`text-[10px] font-black uppercase ${wearingSunglasses ? 'text-amber-300' : 'text-white/45'}`}>
                   {wearingSunglasses ? 'ON' : 'TUCKED'}
                 </span>
+              </button>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between text-[10px] font-black tracking-widest uppercase text-white/60">
+                <span>Pursuit Sandbox</span>
+                <span className="text-amber-300 font-mono">
+                  {wanted.stars}★ • {propsBroken} props
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {([
+                  [0, '0★'],
+                  [1, '1★'],
+                  [3, '3★'],
+                  [5, '5★'],
+                ] as const).map(([stars, label]) => (
+                  <button
+                    key={stars}
+                    type="button"
+                    data-testid={`wanted-btn-${stars}`}
+                    onClick={() => dispatch({ type: 'SET_WANTED_LEVEL', stars })}
+                    className={`py-1.5 rounded-lg text-[10px] font-black border cursor-pointer transition ${
+                      wanted.stars === stars
+                        ? 'bg-rose-500/30 border-rose-400 text-rose-200'
+                        : 'bg-white/6 border-white/10 text-white/80 hover:bg-white/14'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-testid="reset-props-btn"
+                onClick={() => dispatch({ type: 'RESET_PROPS' })}
+                className="w-full py-1.5 rounded-lg bg-white/6 hover:bg-white/14 border border-white/10 text-[10px] font-bold text-sky-200 cursor-pointer"
+              >
+                Reset Street Props
               </button>
             </div>
 

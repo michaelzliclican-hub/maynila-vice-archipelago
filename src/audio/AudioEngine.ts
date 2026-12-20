@@ -8,6 +8,8 @@ export class AudioEngine {
   private engineGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private surfGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
   private muted = false;
   private unlocked = false;
 
@@ -73,6 +75,16 @@ export class AudioEngine {
       this.surfGain.connect(this.masterGain);
       surfSrc.start();
 
+      // PNP Police Siren wail oscillator
+      this.sirenOsc = this.ctx.createOscillator();
+      this.sirenOsc.type = 'triangle';
+      this.sirenOsc.frequency.value = 640;
+      this.sirenGain = this.ctx.createGain();
+      this.sirenGain.gain.value = 0;
+      this.sirenOsc.connect(this.sirenGain);
+      this.sirenGain.connect(this.masterGain);
+      this.sirenOsc.start();
+
       this.unlocked = true;
     } catch {
       // Ignore audio init errors in restricted environments
@@ -92,6 +104,8 @@ export class AudioEngine {
     speedKmh: number;
     rainIntensity: number;
     distanceToShore: number;
+    wantedStars?: number;
+    nearestPoliceDist?: number;
   }): void {
     if (!this.unlocked || !this.ctx || this.ctx.state === 'suspended') return;
     const now = this.ctx.currentTime;
@@ -119,6 +133,35 @@ export class AudioEngine {
       const shoreVol = Math.max(0, 1 - params.distanceToShore / 95) * 0.26;
       this.surfGain.gain.setTargetAtTime(shoreVol, now, 0.4);
     }
+
+    if (this.sirenOsc && this.sirenGain) {
+      const stars = params.wantedStars ?? 0;
+      if (stars > 0) {
+        const dist = params.nearestPoliceDist ?? 40;
+        const vol = Math.max(0, 1 - dist / 115) * 0.085;
+        const freq = 690 + Math.sin(now * 5.2) * 210;
+        this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.04);
+        this.sirenGain.gain.setTargetAtTime(vol, now, 0.12);
+      } else {
+        this.sirenGain.gain.setTargetAtTime(0, now, 0.18);
+      }
+    }
+  }
+
+  playCrash(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.18);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
   }
 
   playHorn(type: VehicleType | null): void {
@@ -163,6 +206,7 @@ export class AudioEngine {
   dispose(): void {
     try {
       this.engineOsc?.stop();
+      this.sirenOsc?.stop();
       this.ctx?.close();
     } catch {
       // ignore

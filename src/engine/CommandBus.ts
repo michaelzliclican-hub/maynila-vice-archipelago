@@ -10,7 +10,7 @@ export type CommandHandler = (
   cmd: EngineCommand,
 ) => { undo?: EngineCommand; summary?: string } | void;
 
-const VALID_VEHICLE_TYPES = new Set<VehicleType>(['jeepney', 'tricycle', 'sportscar']);
+const VALID_VEHICLE_TYPES = new Set<VehicleType>(['jeepney', 'tricycle', 'sportscar', 'police']);
 const VALID_WEATHERS = new Set<WeatherPreset>(['sunny', 'sunset', 'monsoon', 'night_neon']);
 const MAX_HISTORY = 200;
 
@@ -56,6 +56,14 @@ function formatSummary(cmd: EngineCommand): string {
         ? `Graphics → ${keys[0]}`
         : `Graphics settings (${keys.length} updated)`;
     }
+    case 'SET_WANTED_LEVEL':
+      return cmd.stars === 0 ? 'Wanted cleared (0★)' : `Wanted → ${cmd.stars}★`;
+    case 'ADD_WANTED_HEAT':
+      return `Wanted heat +${Math.round(cmd.amount)}${cmd.reason ? ` (${cmd.reason})` : ''}`;
+    case 'CLEAR_WANTED':
+      return 'Wanted cleared';
+    case 'RESET_PROPS':
+      return 'Street props restored';
   }
 }
 

@@ -38,6 +38,7 @@ export function HudOverlay() {
   const muted = useGameStore((s) => s.muted);
   const toastMessage = useGameStore((s) => s.toastMessage);
   const studioOpen = useGameStore((s) => s.studioOpen);
+  const wanted = useGameStore((s) => s.wanted);
 
   const dispatch = useGameStore((s) => s.dispatch);
   const toggleStudioOpen = useGameStore((s) => s.toggleStudioOpen);
@@ -75,64 +76,103 @@ export function HudOverlay() {
         </div>
 
         {/* Top-Right Telemetry & Quick Buttons */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <div className="hud-glass rounded-xl px-3 py-1.5 flex items-center gap-2.5 text-xs font-semibold">
-            <WeatherIcon className="w-4 h-4 text-amber-300" />
-            <span className="tabular-nums text-white">{formatClock(timeOfDay)}</span>
-            <span className="w-px h-3.5 bg-white/20" />
-            <span
-              className={`uppercase text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded ${
-                rendererBackend === 'webgpu'
-                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
-                  : 'bg-sky-500/25 text-sky-300 border border-sky-400/40'
-              }`}
+        <div className="flex flex-col items-end gap-2">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <div className="hud-glass rounded-xl px-3 py-1.5 flex items-center gap-2.5 text-xs font-semibold">
+              <WeatherIcon className="w-4 h-4 text-amber-300" />
+              <span className="tabular-nums text-white">{formatClock(timeOfDay)}</span>
+              <span className="w-px h-3.5 bg-white/20" />
+              <span
+                className={`uppercase text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded ${
+                  rendererBackend === 'webgpu'
+                    ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                    : 'bg-sky-500/25 text-sky-300 border border-sky-400/40'
+                }`}
+              >
+                {rendererBackend}
+              </span>
+              <span className="tabular-nums text-white/75 text-[11px]">{fps} FPS</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'SET_MUTED', muted: !muted })}
+              className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
+              title={muted ? 'Unmute Audio' : 'Mute Audio'}
             >
-              {rendererBackend}
-            </span>
-            <span className="tabular-nums text-white/75 text-[11px]">{fps} FPS</span>
+              {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-white" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'CYCLE_CAMERA' })}
+              className="hud-glass rounded-xl px-2.5 py-2 hover:bg-white/15 transition flex items-center gap-1.5 text-[11px] font-bold uppercase cursor-pointer"
+              title="Cycle Camera (C)"
+            >
+              <Camera className="w-4 h-4 text-sky-300" />
+              <span className="hidden sm:inline">{cameraPreset}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowHelp((v) => !v)}
+              className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
+              title="Controls"
+            >
+              <HelpCircle className="w-4 h-4 text-white/85" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleStudioOpen}
+              className={`rounded-xl px-3 py-2 flex items-center gap-1.5 text-xs font-bold transition cursor-pointer border shadow-lg ${
+                studioOpen
+                  ? 'bg-amber-500 border-amber-300 text-slate-950'
+                  : 'hud-glass text-white hover:bg-white/15 border-white/20'
+              }`}
+              title="Toggle Live World Studio (F1)"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Studio (F1)</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'SET_MUTED', muted: !muted })}
-            className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
-            title={muted ? 'Unmute Audio' : 'Mute Audio'}
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-white" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'CYCLE_CAMERA' })}
-            className="hud-glass rounded-xl px-2.5 py-2 hover:bg-white/15 transition flex items-center gap-1.5 text-[11px] font-bold uppercase cursor-pointer"
-            title="Cycle Camera (C)"
-          >
-            <Camera className="w-4 h-4 text-sky-300" />
-            <span className="hidden sm:inline">{cameraPreset}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowHelp((v) => !v)}
-            className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
-            title="Controls"
-          >
-            <HelpCircle className="w-4 h-4 text-white/85" />
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleStudioOpen}
-            className={`rounded-xl px-3 py-2 flex items-center gap-1.5 text-xs font-bold transition cursor-pointer border shadow-lg ${
-              studioOpen
-                ? 'bg-amber-500 border-amber-300 text-slate-950'
-                : 'hud-glass text-white hover:bg-white/15 border-white/20'
-            }`}
-            title="Toggle Live World Studio (F1)"
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-            <span>Studio (F1)</span>
-          </button>
+          {/* GTA-style 5-Star PNP Wanted Bar */}
+          {wanted.stars > 0 && (
+            <div
+              data-testid="wanted-bar"
+              className={`hud-glass rounded-xl px-3.5 py-1.5 flex items-center gap-2.5 border shadow-2xl ${
+                wanted.status === 'evading'
+                  ? 'border-white/70 animate-pulse'
+                  : 'border-rose-500/75 shadow-rose-950/60'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-lg leading-none">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <span
+                    key={n}
+                    className={
+                      n <= wanted.stars
+                        ? wanted.status === 'evading'
+                          ? 'text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.9)]'
+                          : 'text-amber-300 drop-shadow-[0_0_8px_rgba(245,158,11,0.9)]'
+                        : 'text-white/20'
+                    }
+                  >
+                    ★
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-col items-end leading-tight text-[9px] font-black tracking-widest uppercase">
+                <span className={wanted.status === 'evading' ? 'text-sky-200' : 'text-rose-300'}>
+                  {wanted.status === 'evading'
+                    ? `EVADING ${Math.round(wanted.evadeProgress * 100)}%`
+                    : `${wanted.activeUnits} UNITS`}
+                </span>
+                {wanted.hasHelicopter && <span className="text-amber-200">CHOPPER</span>}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -173,6 +213,8 @@ export function HudOverlay() {
             <span>Sun / Sunset / Rain / Night</span>
             <span className="font-mono text-amber-200">F1</span>
             <span>Live World Studio</span>
+            <span className="font-mono text-amber-200">F2 / F3</span>
+            <span>+1 Wanted Star / Clear</span>
           </div>
         </div>
       )}

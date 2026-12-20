@@ -46,14 +46,22 @@ export class PlayerController {
   private studioPitch = -0.26;
 
   private getGroundHeight(x: number, z: number): number {
+    // Elevated Metro Skyway deck (x = 170, z = -195..135, deckY = 9.2) + south/north ramps
+    if (Math.abs(x - 170) <= 7.5) {
+      if (z >= -195 && z <= 135) return 9.2;
+      if (z > 135 && z <= 197) return 9.2 * (1 - (z - 135) / 62);
+      if (z < -195 && z >= -257) return 9.2 * (1 - (-195 - z) / 62);
+    }
     // Sunset Pier top sits at exact y = 0.40 (box height 0.8 centered at y = 0)
     if (x <= -174 && x >= -242 && z >= -16 && z <= 16) return 0.40;
     // Roxas Baywalk stone promenade top sits at exact y = 0.345 (box height 0.35 centered at y = 0.17)
     if (x >= -175 && x <= -140 && z >= -245 && z <= 235) return 0.345;
-    // Poblacion Heritage Fountain circular stone apron top sits at exact y = 0.20 (radius 12.5 around (20, 40))
-    if (Math.hypot(x - 20, z - 40) <= 12.5) return 0.20;
+    // Poblacion Heritage Fountain circular stone apron top sits at exact y = 0.20 (radius 12.5 around (10, 40))
+    if (Math.hypot(x - 10, z - 40) <= 12.5) return 0.20;
     // Poblacion Market Plaza cobblestone slab top sits at exact y = 0.14 (x in [-22, 62], z in [-2, 82])
     if (x >= -22 && x <= 62 && z >= -2 && z <= 82) return 0.14;
+    // North Harbor quay road (z in [-343, -327])
+    if (z >= -343 && z <= -327 && x >= -140 && x <= 186) return 0.09;
     // E-W asphalt streets top sits at y = 0.09 (height 0.08 centered at y = 0.05)
     if (x >= -140 && x <= 186) {
       for (const sz of EW_STREETS) {
@@ -61,7 +69,7 @@ export class PlayerController {
       }
     }
     // N-S asphalt avenues top sits at y = 0.08 (height 0.08 centered at y = 0.04)
-    if (z >= -220 && z <= 200) {
+    if (z >= -340 && z <= 200) {
       for (const ave of NS_AVENUES) {
         if (Math.abs(x - ave.x) <= ave.halfWidth) return 0.08;
       }

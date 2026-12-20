@@ -16,6 +16,7 @@ export interface VehicleRig {
   headlightSpot?: THREE.SpotLight;
   headlightSpots?: THREE.SpotLight[];
   setHeadlightBeam?: (intensity: number, active: boolean, singleBeamOnly?: boolean) => void;
+  setSirenState?: (active: boolean, phase: number) => void;
   dispose: () => void;
 }
 
@@ -451,28 +452,30 @@ function attachHeadlightFlare(
   z: number,
   haloWidth: number,
   haloHeight: number,
-  glowMaterials: THREE.MeshBasicMaterial[],
+  glowEntries: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>,
   flareTex: THREE.CanvasTexture | null,
   tintHex = '#FFF2D0',
 ): void {
   const { mesh, mat } = makeSoftFlarePlane(haloWidth, haloHeight, tintHex, flareTex);
   mesh.position.set(x, y, z + 0.035);
+  mesh.visible = false;
   parent.add(mesh);
-  glowMaterials.push(mat);
+  glowEntries.push({ mesh, mat });
 }
 
 function bindHeadlightGlowController(
   headLightsMat: THREE.MeshStandardMaterial,
-  glowMaterials: THREE.MeshBasicMaterial[],
+  glowEntries: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>,
 ): void {
   let intensity = headLightsMat.emissiveIntensity;
   const apply = (v: number): void => {
-    // Daytime: 0.5..1.35 -> flares subtle/off; Dusk/Monsoon/Night: 1.4..4.5 -> soft anamorphic lens halos
-    const t = THREE.MathUtils.clamp((v - 1.25) / 2.2, 0, 1);
-    const haloOpacity = t * 0.42;
-    for (const gm of glowMaterials) {
-      gm.opacity = haloOpacity;
-      gm.visible = haloOpacity > 0.01;
+    // Daytime: 0.5..1.5 -> flares completely hidden; Dusk/Monsoon/Night: 1.55..4.5 -> soft anamorphic lens halos
+    const t = THREE.MathUtils.clamp((v - 1.55) / 2.2, 0, 1);
+    const haloOpacity = t * 0.38;
+    const isVis = haloOpacity > 0.01;
+    for (const g of glowEntries) {
+      g.mat.opacity = haloOpacity;
+      g.mesh.visible = isVis;
     }
   };
 
@@ -519,7 +522,7 @@ function attachVehicleSpotLights(
       spot.shadow.radius = 2.0;
     }
     spot.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
-    spot.visible = false;
+    spot.visible = true;
 
     const target = new THREE.Object3D();
     target.position.set(cfg.target[0], cfg.target[1], cfg.target[2]);
@@ -533,7 +536,9 @@ function attachVehicleSpotLights(
     for (let i = 0; i < spots.length; i++) {
       const sp = spots[i];
       const useThis = active && intensity > 0.05 && (!singleBeamOnly || i === 0);
-      sp.visible = useThis;
+      // Keep SpotLight visible in the scene graph and gate via intensity=0 to avoid
+      // WebGPU Bindings._update crashes when exiting vehicles mid-storm/night.
+      sp.visible = true;
       sp.intensity = useThis ? intensity : 0;
     }
   };
@@ -1112,10 +1117,11 @@ export function createVehicleRig(
     metalness: 0.25,
   });
 
-  const glowMaterials: THREE.MeshBasicMaterial[] = [];
+  const glowMaterials: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   const wheels: THREE.Object3D[] = [];
   let headlightSpots: THREE.SpotLight[] | undefined;
   let setHeadlightBeam: ((intensity: number, active: boolean, singleBeamOnly?: boolean) => void) | undefined;
+  let setSirenState: ((active: boolean, phase: number) => void) | undefined;
 
   if (type === 'jeepney') {
     const liveryTex =
@@ -2327,6 +2333,89 @@ export function createVehicleRig(
     }
   }
 
+  // --- Phase 2: Authentic Philippine National Police (PNP) Patrol Cruiser overlay ---
+  if (type === 'police') {
+    const pnpNavyMat = new THREE.MeshPhysicalMaterial({
+      color: '#11254a',
+      metalness: 0.72,
+      roughness: 0.22,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    const pnpWhiteMat = new THREE.MeshPhysicalMaterial({
+      color: '#eceff4',
+      metalness: 0.25,
+      roughness: 0.2,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+    });
+    const pushBarMat = new THREE.MeshStandardMaterial({
+      color: '#1b1f26',
+      metalness: 0.65,
+      roughness: 0.42,
+    });
+    const sirenRedMat = new THREE.MeshStandardMaterial({
+      color: '#7f1d1d',
+      emissive: new THREE.Color('#ff1a2c'),
+      emissiveIntensity: 0.25,
+      roughness: 0.12,
+    });
+    const sirenBlueMat = new THREE.MeshStandardMaterial({
+      color: '#1e3a8a',
+      emissive: new THREE.Color('#1d8cff'),
+      emissiveIntensity: 0.25,
+      roughness: 0.12,
+    });
+
+    const roofPlate = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.08, 1.56), pnpWhiteMat);
+    roofPlate.position.set(0, 0.96, -0.18);
+    root.add(roofPlate);
+    for (const sx of [-1.02, 1.02]) {
+      const doorStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 2.05), pnpNavyMat);
+      doorStripe.position.set(sx, 0.28, 0.0);
+      root.add(doorStripe);
+      const goldPin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.06, 2.08),
+        new THREE.MeshStandardMaterial({ color: '#d8a855', metalness: 0.85, roughness: 0.25 }),
+      );
+      goldPin.position.set(sx, 0.46, 0.0);
+      root.add(goldPin);
+    }
+
+    const bullBarMain = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.16), pushBarMat);
+    bullBarMain.position.set(0, 0.38, 2.36);
+    root.add(bullBarMain);
+    const bullBarLow = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.16), pushBarMat);
+    bullBarLow.position.set(0, 0.12, 2.38);
+    root.add(bullBarLow);
+    for (const sx of [-0.52, 0.52]) {
+      const upright = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.18), pushBarMat);
+      upright.position.set(sx, 0.24, 2.36);
+      root.add(upright);
+    }
+
+    const barMount = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.09, 0.28), pushBarMat);
+    barMount.position.set(0, 1.04, -0.05);
+    root.add(barMount);
+    const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.24), sirenRedMat);
+    redPod.position.set(-0.34, 1.11, -0.05);
+    root.add(redPod);
+    const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.24), sirenBlueMat);
+    bluePod.position.set(0.34, 1.11, -0.05);
+    root.add(bluePod);
+
+    setSirenState = (active: boolean, phase: number) => {
+      if (!active) {
+        sirenRedMat.emissiveIntensity = 0.2;
+        sirenBlueMat.emissiveIntensity = 0.2;
+        return;
+      }
+      const flashRed = Math.sin(phase * 14) > 0;
+      sirenRedMat.emissiveIntensity = flashRed ? 5.2 : 0.22;
+      sirenBlueMat.emissiveIntensity = flashRed ? 0.22 : 5.2;
+    };
+  }
+
   bindHeadlightGlowController(headLightsMat, glowMaterials);
 
   return {
@@ -2337,6 +2426,7 @@ export function createVehicleRig(
     headlightSpot: headlightSpots?.[0],
     headlightSpots,
     setHeadlightBeam,
+    setSirenState,
     dispose: () => {
       const geos = new Set<THREE.BufferGeometry>();
       const mats = new Set<THREE.Material>();

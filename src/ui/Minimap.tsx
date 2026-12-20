@@ -11,6 +11,8 @@ export function Minimap() {
   const playerYaw = useGameStore((s) => s.playerYaw);
   const vehicleBlips = useGameStore((s) => s.vehicleBlips);
   const trafficBlips = useGameStore((s) => s.trafficBlips);
+  const policeBlips = useGameStore((s) => s.policeBlips);
+  const wanted = useGameStore((s) => s.wanted);
   const district = useGameStore((s) => s.district);
 
   useEffect(() => {
@@ -57,14 +59,27 @@ export function Minimap() {
     // Manila Bay ocean water west of shoreX
     const shore = toLocal(SHORE_X, 0);
     ctx.fillStyle = '#0c4a6e';
-    ctx.fillRect(shore.x, -400, 420, 800);
+    ctx.fillRect(shore.x, -450, 480, 900);
+
+    // Pasig-style River channel (z in [-292, -236])
+    const riverTL = toLocal(220, -292);
+    const riverBR = toLocal(-175, -236);
+    ctx.fillStyle = '#0c4a6e';
+    ctx.fillRect(riverTL.x, riverTL.y, riverBR.x - riverTL.x, riverBR.y - riverTL.y);
+
+    // Tropical Cove sandy beach patch
+    const cove = toLocal(-135, -368);
+    ctx.fillStyle = 'rgba(214, 189, 138, 0.55)';
+    ctx.beginPath();
+    ctx.arc(cove.x, cove.y, 26 * scale, 0, Math.PI * 2);
+    ctx.fill();
 
     // Roxas Baywalk seawall shoreline glow
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(shore.x, -400);
-    ctx.lineTo(shore.x, 400);
+    ctx.moveTo(shore.x, -450);
+    ctx.lineTo(shore.x, 450);
     ctx.stroke();
 
     // Subtle district zone tints
@@ -78,11 +93,12 @@ export function Minimap() {
     ctx.fillStyle = 'rgba(251, 146, 60, 0.09)';
     ctx.fillRect(oldTL.x, oldTL.y, oldBR.x - oldTL.x, oldBR.y - oldTL.y);
 
-    // Roads
+    // Roads (including twin bridges across river & North Harbor quay road at z=-335)
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = 7;
     for (const ax of NS_AVENUES) {
-      const p1 = toLocal(ax, -220);
+      const topZ = ax === -30 || ax === 70 ? -340 : -220;
+      const p1 = toLocal(ax, topZ);
       const p2 = toLocal(ax, 200);
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y);
@@ -97,6 +113,23 @@ export function Minimap() {
       ctx.lineTo(p2.x, p2.y);
       ctx.stroke();
     }
+    // North Harbor quay road
+    const port1 = toLocal(-140, -335);
+    const port2 = toLocal(180, -335);
+    ctx.beginPath();
+    ctx.moveTo(port1.x, port1.y);
+    ctx.lineTo(port2.x, port2.y);
+    ctx.stroke();
+
+    // Elevated Metro Skyway highlight stripe (x = 170)
+    const sky1 = toLocal(170, -255);
+    const sky2 = toLocal(170, 195);
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sky1.x, sky1.y);
+    ctx.lineTo(sky2.x, sky2.y);
+    ctx.stroke();
 
     // Maynila Eye Pier marker
     const pier = toLocal(-218, -2);
@@ -124,6 +157,29 @@ export function Minimap() {
       ctx.stroke();
     }
 
+    // Police & Helicopter blips
+    for (const pb of policeBlips) {
+      const p = toLocal(pb.x, pb.z);
+      if (pb.kind === 'heli') {
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 5, p.y);
+        ctx.lineTo(p.x + 5, p.y);
+        ctx.moveTo(p.x, p.y - 5);
+        ctx.lineTo(p.x, p.y + 5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = pb.color ?? '#ef4444';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
 
     // Player heading chevron centered
@@ -147,13 +203,24 @@ export function Minimap() {
     // Outer sleek bezel
     ctx.save();
     ctx.scale(dpr, dpr);
-    ctx.strokeStyle = district === 'baywalk' ? '#fb923c' : district === 'cbd' ? '#38bdf8' : '#facc15';
+    ctx.strokeStyle =
+      wanted.stars > 0
+        ? '#ef4444'
+        : district === 'baywalk'
+          ? '#fb923c'
+          : district === 'cbd'
+            ? '#38bdf8'
+            : district === 'skyway'
+              ? '#eab308'
+              : district === 'port_cove'
+                ? '#2dd4bf'
+                : '#facc15';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, district]);
+  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, wanted.stars, district]);
 
   return (
     <div className="relative pointer-events-none">

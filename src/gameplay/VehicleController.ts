@@ -23,16 +23,23 @@ const NS_AVENUES: ReadonlyArray<{ x: number; halfWidth: number }> = [
 const EW_STREETS: ReadonlyArray<number> = [-210, -110, -10, 90, 190];
 
 function getSurfaceGroundHeight(x: number, z: number): number {
+  // Elevated Metro Skyway deck (x = 170, z = -195..135, deckY = 9.2) + south/north ramps
+  if (Math.abs(x - 170) <= 7.5) {
+    if (z >= -195 && z <= 135) return 9.2;
+    if (z > 135 && z <= 197) return 9.2 * (1 - (z - 135) / 62);
+    if (z < -195 && z >= -257) return 9.2 * (1 - (-195 - z) / 62);
+  }
   if (x <= -174 && x >= -242 && z >= -16 && z <= 16) return 0.4;
   if (x >= -175 && x <= -140 && z >= -245 && z <= 235) return 0.345;
-  if (Math.hypot(x - 20, z - 40) <= 12.5) return 0.2;
+  if (Math.hypot(x - 10, z - 40) <= 12.5) return 0.2;
   if (x >= -22 && x <= 62 && z >= -2 && z <= 82) return 0.14;
+  if (z >= -343 && z <= -327 && x >= -140 && x <= 186) return 0.09;
   if (x >= -140 && x <= 186) {
     for (const sz of EW_STREETS) {
       if (Math.abs(z - sz) <= 8) return 0.09;
     }
   }
-  if (z >= -220 && z <= 200) {
+  if (z >= -340 && z <= 200) {
     for (const ave of NS_AVENUES) {
       if (Math.abs(x - ave.x) <= ave.halfWidth) return 0.08;
     }
@@ -216,6 +223,10 @@ export class DrivableVehicle {
     this.syncVisuals(0, 0);
   }
 
+  public setSirenActive(active: boolean, phase: number): void {
+    this.rig.setSirenState?.(active, phase);
+  }
+
   /** Enable or disable dynamic shadow casting on this vehicle's active primary headlight SpotLight. */
   setHeadlightShadowsEnabled(enabled: boolean): void {
     this.headlightShadowsEnabled = enabled;
@@ -388,7 +399,9 @@ export class DrivableVehicle {
     const isBraking = isPlayerDriven && (input.handbrake || (input.throttle < 0 && speedMs > 0.5));
     // Crisp ruby LED tail-light blades visible in Sunset (~1.85) & Neon Night (~2.45), flaring bright on brake (4.2)
     this.rig.brakeLightsMat.emissiveIntensity = isBraking ? 4.2 : 1.45 + effectiveNight * 1.0;
-    this.rig.headLightsMat.emissiveIntensity = 0.65 + effectiveNight * 2.8 + (isPlayerDriven ? 0.85 : 0);
+    // Modulate headlight emissive & additive flare halos strictly by darkness/rain (never flare in bright noon!)
+    this.rig.headLightsMat.emissiveIntensity =
+      0.65 + effectiveNight * 2.8 + (isPlayerDriven && effectiveNight > 0.25 ? 0.65 : 0);
 
     this.applyHeadlightBeam(isPlayerDriven, effectiveNight, this.lastRainIntensity);
 

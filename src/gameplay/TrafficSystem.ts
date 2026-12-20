@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { MinimapBlip, VehicleType } from '@/engine/types';
-import type { CityLayout, RoadNode } from '@/world/CityLayout';
+import { getTrafficLightState, type CityLayout, type RoadNode } from '@/world/CityLayout';
 import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
 import { createContactShadowMesh, createVehicleRig, type VehicleRig } from './VehicleFactory';
 
@@ -41,6 +41,7 @@ export class TrafficSystem {
       jeepney: '#facc15',
       tricycle: '#38bdf8',
       sportscar: '#e2e8f0',
+      police: '#60a5fa',
     };
 
     const usableNodes = layout.roadNodes.filter((n) => n.nextIds.length > 0);
@@ -93,7 +94,14 @@ export class TrafficSystem {
     scene.add(this.group);
   }
 
-  update(dt: number, playerPos: THREE.Vector3, nightFactor: number): void {
+  update(
+    dt: number,
+    playerPos: THREE.Vector3,
+    nightFactor: number,
+    elapsedSec = 0,
+    pursuitActive = false,
+  ): void {
+    const tl = getTrafficLightState(elapsedSec);
     for (const a of this.agents) {
       const toTargetX = a.targetNode.x - a.position.x;
       const toTargetZ = a.targetNode.z - a.position.z;
@@ -120,12 +128,22 @@ export class TrafficSystem {
       const fwdZ = Math.cos(a.yaw);
       let blocked = false;
 
+      // Traffic light obedience when approaching an intersection (10m–18m ahead)
+      if (!pursuitActive && dist > 10 && dist < 19) {
+        const travelingNS = Math.abs(fwdZ) > Math.abs(fwdX);
+        if (travelingNS && (tl.nsRed || tl.nsAmber)) {
+          blocked = true;
+        } else if (!travelingNS && (tl.ewRed || tl.ewAmber)) {
+          blocked = true;
+        }
+      }
+
       const px = playerPos.x - a.position.x;
       const pz = playerPos.z - a.position.z;
       const pDist = Math.hypot(px, pz);
-      if (pDist < 10.5) {
+      if (pDist < (pursuitActive ? 14.5 : 10.5)) {
         const dot = (px * fwdX + pz * fwdZ) / Math.max(0.01, pDist);
-        if (dot > 0.78) blocked = true;
+        if (dot > 0.72) blocked = true;
       }
 
       if (!blocked) {
@@ -144,7 +162,7 @@ export class TrafficSystem {
         }
       }
 
-      const targetSpeed = blocked ? 0 : a.baseSpeed;
+      const targetSpeed = blocked ? 0 : pursuitActive ? a.baseSpeed * 0.7 : a.baseSpeed;
       a.speed = THREE.MathUtils.lerp(a.speed, targetSpeed, Math.min(1, dt * (blocked ? 6.0 : 2.2)));
 
       a.position.x += fwdX * a.speed * dt;
@@ -156,6 +174,10 @@ export class TrafficSystem {
       a.rig.headLightsMat.emissiveIntensity = 0.5 + nightFactor * 2.5;
       a.rig.brakeLightsMat.emissiveIntensity = blocked ? 2.8 : 0.45 + nightFactor * 0.8;
     }
+  }
+
+  getAgentPositions(): Array<{ x: number; z: number }> {
+    return this.agents.map((a) => ({ x: a.position.x, z: a.position.z }));
   }
 
   /** Toggle under-vehicle contact AO decals across all AI traffic agents. */

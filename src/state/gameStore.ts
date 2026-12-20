@@ -15,6 +15,7 @@ import {
   type RendererBackend,
   type Vec3,
   type VehicleType,
+  type WantedState,
   type WeatherPreset,
   type WorldSnapshot,
 } from '@/engine/types';
@@ -47,6 +48,10 @@ export interface GameUIState {
   playerYaw: number;
   trafficBlips: MinimapBlip[];
   vehicleBlips: MinimapBlip[];
+  policeBlips: MinimapBlip[];
+  wanted: WantedState;
+  pedestrianCount: number;
+  propsBroken: number;
   entities: EntitySummary[];
   commandHistory: CommandRecord[];
   toastMessage: string | null;
@@ -91,6 +96,18 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   playerYaw: Math.PI * 0.48,
   trafficBlips: [],
   vehicleBlips: [],
+  policeBlips: [],
+  wanted: {
+    stars: 0,
+    heat: 0,
+    status: 'clear',
+    evadeProgress: 0,
+    activeUnits: 0,
+    hasRoadblock: false,
+    hasHelicopter: false,
+  },
+  pedestrianCount: 0,
+  propsBroken: 0,
   entities: [],
   commandHistory: [],
   toastMessage: null,

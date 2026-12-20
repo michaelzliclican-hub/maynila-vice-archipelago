@@ -3,7 +3,7 @@ import { VEHICLE_SPECS } from '@/gameplay/VehicleSpecs';
 
 describe('VehicleSpecs', () => {
   it('defines valid positive physics and 4-wheel suspension configs for all Philippine vehicles', () => {
-    for (const type of ['jeepney', 'tricycle', 'sportscar'] as const) {
+    for (const type of ['jeepney', 'tricycle', 'sportscar', 'police'] as const) {
       const spec = VEHICLE_SPECS[type];
       expect(spec.mass).toBeGreaterThan(300);
       expect(spec.maxEngineForce).toBeGreaterThan(1000);
