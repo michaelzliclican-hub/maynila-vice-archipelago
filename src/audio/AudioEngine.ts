@@ -1,4 +1,13 @@
 import type { VehicleType } from '@/engine/types';
+import {
+  RadioSystem,
+  type RadioStationId,
+  type RadioStationInfo,
+  type RadioState,
+  RADIO_STATIONS,
+} from '@/audio/RadioSystem';
+
+export { RADIO_STATIONS, type RadioStationId, type RadioStationInfo, type RadioState };
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -8,8 +17,12 @@ export class AudioEngine {
   private engineGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private surfGain: GainNode | null = null;
+  private screechSrc: AudioBufferSourceNode | null = null;
+  private screechFilter: BiquadFilterNode | null = null;
+  private screechGain: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
+  private radio = new RadioSystem();
   private muted = false;
   private unlocked = false;
 
@@ -75,6 +88,21 @@ export class AudioEngine {
       this.surfGain.connect(this.masterGain);
       surfSrc.start();
 
+      // Tire screech noise bed for handbrake / drift slides
+      this.screechSrc = this.ctx.createBufferSource();
+      this.screechSrc.buffer = noiseBuf;
+      this.screechSrc.loop = true;
+      this.screechFilter = this.ctx.createBiquadFilter();
+      this.screechFilter.type = 'bandpass';
+      this.screechFilter.frequency.value = 1750;
+      this.screechFilter.Q.value = 4.2;
+      this.screechGain = this.ctx.createGain();
+      this.screechGain.gain.value = 0;
+      this.screechSrc.connect(this.screechFilter);
+      this.screechFilter.connect(this.screechGain);
+      this.screechGain.connect(this.masterGain);
+      this.screechSrc.start();
+
       // PNP Police Siren wail oscillator
       this.sirenOsc = this.ctx.createOscillator();
       this.sirenOsc.type = 'triangle';
@@ -85,6 +113,10 @@ export class AudioEngine {
       this.sirenGain.connect(this.masterGain);
       this.sirenOsc.start();
 
+      // Procedural FM Radio attached under masterGain (respects master mute)
+      this.radio.attach(this.ctx, this.masterGain);
+      this.radio.setMuted(this.muted);
+
       this.unlocked = true;
     } catch {
       // Ignore audio init errors in restricted environments
@@ -93,9 +125,26 @@ export class AudioEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.radio.setMuted(muted);
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.35, this.ctx.currentTime, 0.05);
     }
+  }
+
+  setRadioStation(id: RadioStationId): RadioState {
+    return this.radio.setStation(id);
+  }
+
+  cycleRadioStation(dir: 1 | -1 = 1): RadioState {
+    return this.radio.cycleStation(dir);
+  }
+
+  setRadioVolume(volume: number): RadioState {
+    return this.radio.setVolume(volume);
+  }
+
+  getRadioState(): RadioState {
+    return this.radio.getState();
   }
 
   update(params: {
@@ -106,6 +155,7 @@ export class AudioEngine {
     distanceToShore: number;
     wantedStars?: number;
     nearestPoliceDist?: number;
+    drifting?: boolean;
   }): void {
     if (!this.unlocked || !this.ctx || this.ctx.state === 'suspended') return;
     const now = this.ctx.currentTime;
@@ -134,6 +184,16 @@ export class AudioEngine {
       this.surfGain.gain.setTargetAtTime(shoreVol, now, 0.4);
     }
 
+    if (this.screechGain && this.screechFilter) {
+      if (params.inVehicle && params.drifting && params.speedKmh > 24) {
+        const slipT = Math.min(1, (params.speedKmh - 24) / 70);
+        this.screechFilter.frequency.setTargetAtTime(1520 + slipT * 620, now, 0.06);
+        this.screechGain.gain.setTargetAtTime(0.035 + slipT * 0.08, now, 0.05);
+      } else {
+        this.screechGain.gain.setTargetAtTime(0, now, 0.09);
+      }
+    }
+
     if (this.sirenOsc && this.sirenGain) {
       const stars = params.wantedStars ?? 0;
       if (stars > 0) {
@@ -146,6 +206,8 @@ export class AudioEngine {
         this.sirenGain.gain.setTargetAtTime(0, now, 0.18);
       }
     }
+
+    this.radio.update(0.016, params.inVehicle);
   }
 
   playCrash(): void {
@@ -203,9 +265,117 @@ export class AudioEngine {
     osc.stop(now + 2.2);
   }
 
+  playCheckpoint(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 880]; // D5 -> A5 bright chime
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.075;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.16, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  playMissionComplete(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 987.77, 1046.5]; // Cmaj7 flourish
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.085;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i === notes.length - 1 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.15, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (i === notes.length - 1 ? 0.65 : 0.34));
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.68);
+    });
+  }
+
+  playMissionFail(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [293.66, 261.63, 207.65]; // D4 -> C4 -> G#3 descending sting
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.14;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(640, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (i === notes.length - 1 ? 0.55 : 0.24));
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.58);
+    });
+  }
+
+  playShutter(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Crisp mechanical shutter noise burst
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * 0.055));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(2200, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.055);
+
+    // Subtle mechanical mirror click thump
+    const click = this.ctx.createOscillator();
+    const clickGain = this.ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(320, now);
+    click.frequency.exponentialRampToValueAtTime(95, now + 0.03);
+    clickGain.gain.setValueAtTime(0.14, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    click.connect(clickGain);
+    clickGain.connect(this.masterGain);
+    click.start(now);
+    click.stop(now + 0.04);
+  }
+
   dispose(): void {
+    this.radio.dispose();
     try {
       this.engineOsc?.stop();
+      this.screechSrc?.stop();
       this.sirenOsc?.stop();
       this.ctx?.close();
     } catch {

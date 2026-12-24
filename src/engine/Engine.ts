@@ -39,6 +39,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { AudioEngine } from '@/audio/AudioEngine';
 import { InputManager } from './InputManager';
 import {
+  DEFAULT_PHOTO_MODE,
   GRAPHICS_PRESETS,
   loadGraphicsSettings,
   sanitizeGraphicsSettings,
@@ -48,6 +49,8 @@ import {
   type GameMode,
   type GraphicsSettings,
   type MinimapBlip,
+  type PhotoFilter,
+  type PhotoModeState,
   type RendererBackend,
   type VehicleType,
   type WeatherPreset,
@@ -67,6 +70,7 @@ import { TrafficSystem } from '@/gameplay/TrafficSystem';
 import { PedestrianSystem } from '@/gameplay/PedestrianSystem';
 import { DestructiblePropsSystem } from '@/gameplay/DestructiblePropsSystem';
 import { WantedSystem } from '@/gameplay/WantedSystem';
+import { MissionSystem } from '@/gameplay/MissionSystem';
 import { commandBus, useGameStore } from '@/state/gameStore';
 
 const FIXED_DT = 1 / 60;
@@ -105,11 +109,21 @@ export class MaynilaEngine {
   private pedestrians!: PedestrianSystem;
   private props!: DestructiblePropsSystem;
   private wanted!: WantedSystem;
+  private missions!: MissionSystem;
   private input!: InputManager;
   private audio = new AudioEngine();
   private vehicles: DrivableVehicle[] = [];
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpSunColor = new THREE.Color();
+  private readonly prevPlayerPos = new THREE.Vector3();
+  private hasPrevPlayerPos = false;
+
+  private photoMode: PhotoModeState = { ...DEFAULT_PHOTO_MODE };
+  private prevPhotoGameMode: GameMode = 'play';
+  private prevPhotoSimPaused = false;
+  private prevPhotoFov = 50;
+  private prevPhotoStudioOpen = false;
+  private pendingScreenshot = false;
 
   private gameMode: GameMode = 'play';
   private simPaused = false;
@@ -234,6 +248,8 @@ export class MaynilaEngine {
     this.pedestrians = new PedestrianSystem(this.scene, this.layout, 36);
     this.props = new DestructiblePropsSystem(this.scene, this.layout);
     this.wanted = new WantedSystem(this.scene, this.textures);
+    this.missions = new MissionSystem(this.scene);
+    this.ensureSceneGeometryNormals();
     this.applyEntityGraphicsSettings();
 
     this.input = new InputManager(this.canvas, {
@@ -255,10 +271,20 @@ export class MaynilaEngine {
         commandBus.dispatch({ type: 'SET_WANTED_LEVEL', stars: next });
       },
       onClearWanted: () => commandBus.dispatch({ type: 'CLEAR_WANTED' }),
+      onCycleRadio: () => commandBus.dispatch({ type: 'CYCLE_RADIO_STATION', dir: 1 }),
+      onTogglePhotoMode: () =>
+        commandBus.dispatch({ type: 'SET_PHOTO_MODE', active: !this.photoMode.active }),
+      onEscape: () => {
+        if (this.photoMode.active) {
+          commandBus.dispatch({ type: 'SET_PHOTO_MODE', active: false });
+        }
+      },
     });
 
     // Launch Frame 1 seated directly behind the wheel of hero Coastal GT on Roxas Baywalk Blvd!
     this.seatPlayerInHeroVehicle();
+    this.prevPlayerPos.copy(this.player.position);
+    this.hasPrevPlayerPos = true;
 
     // Ensure every geometry in the scene (including shared THREE.Sprite & LineSegments) has a normal attribute
     // so WebGPU MRT normalView never emits missing-normal console warnings!
@@ -304,6 +330,10 @@ export class MaynilaEngine {
           this.player.position.y,
         ),
         wanted: this.wanted.getState(),
+        mission: this.missions.getState(),
+        progress: this.missions.getProgress(),
+        radio: this.audio.getRadioState(),
+        photoMode: { ...this.photoMode },
         propsBroken: this.props.getBrokenCount(),
         pedestrianCount: this.pedestrians.getCount(),
       }),
@@ -418,7 +448,8 @@ export class MaynilaEngine {
   }
 
   private getPostStructureKey(g: GraphicsSettings): string {
-    return `${g.gtaoEnabled ? 1 : 0}|${g.ssrEnabled ? 1 : 0}|${g.antiAliasing}|${g.dofEnabled ? 1 : 0}|${g.motionBlurEnabled ? 1 : 0}`;
+    const effectiveDof = this.photoMode.active ? this.photoMode.dofEnabled : g.dofEnabled;
+    return `${g.gtaoEnabled ? 1 : 0}|${g.ssrEnabled ? 1 : 0}|${g.antiAliasing}|${effectiveDof ? 1 : 0}|${g.motionBlurEnabled ? 1 : 0}`;
   }
 
   private applyGraphicsSettings(nextRaw: Partial<GraphicsSettings>, isFullPreset: boolean): void {
@@ -599,10 +630,14 @@ export class MaynilaEngine {
       );
 
       // 4. Optional Toggleable Cinematic Depth of Field (defaults OFF while driving!)
+      const effectiveDof = this.photoMode.active ? this.photoMode.dofEnabled : g.dofEnabled;
+      const effectiveDofFocus = this.photoMode.active
+        ? this.photoMode.dofFocusDistance
+        : g.dofFocusDistance;
       let dofFocusUniform: { value: number } | null = null;
       let dofApertureUniform: { value: number } | null = null;
-      if (g.dofEnabled) {
-        const uDofFocus = uniform(g.dofFocusDistance);
+      if (effectiveDof) {
+        const uDofFocus = uniform(effectiveDofFocus);
         const uDofAperture = uniform(0.00024);
         const dofNode = dof(
           hdrNode,
@@ -1095,6 +1130,135 @@ export class MaynilaEngine {
         this.syncUIState();
         return;
       }
+      case 'START_MISSION': {
+        this.audio.unlock();
+        const def = this.missions.startMission(cmd.missionId);
+        if (!def) {
+          store.showToast('Mission not found');
+          return;
+        }
+        const firstCp = def.checkpoints[0];
+        const startYaw = firstCp
+          ? Math.atan2(firstCp.x - def.startPos.x, firstCp.z - def.startPos.z)
+          : undefined;
+        this.player.teleport(
+          new THREE.Vector3(def.startPos.x, def.startPos.y, def.startPos.z),
+          startYaw,
+        );
+        this.prevPlayerPos.copy(this.player.position);
+        this.hasPrevPlayerPos = true;
+        if (def.startWantedStars !== undefined) {
+          this.wanted.setStars(def.startWantedStars, this.player.position);
+          this.ensureSceneGeometryNormals();
+        }
+        store.setStudioOpen(false);
+        store.showToast(`Mission: ${def.title}`);
+        this.ensureSceneGeometryNormals();
+        this.syncUIState();
+        return;
+      }
+      case 'ABANDON_MISSION': {
+        this.missions.abandonMission();
+        store.showToast('Mission abandoned');
+        this.syncUIState();
+        return;
+      }
+      case 'RESET_PROGRESS': {
+        this.missions.resetProgress();
+        store.showToast('Progress reset');
+        this.syncUIState();
+        return;
+      }
+      case 'SET_RADIO_STATION': {
+        this.audio.unlock();
+        const radioState = this.audio.setRadioStation(cmd.stationId);
+        store.showToast(
+          radioState.stationId === 'off' ? 'Radio Off' : `${radioState.freq} • ${radioState.name}`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'CYCLE_RADIO_STATION': {
+        this.audio.unlock();
+        const radioState = this.audio.cycleRadioStation(cmd.dir ?? 1);
+        store.showToast(
+          radioState.stationId === 'off' ? 'Radio Off' : `${radioState.freq} • ${radioState.name}`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'SET_RADIO_VOLUME': {
+        this.audio.unlock();
+        this.audio.setRadioVolume(cmd.volume);
+        this.syncUIState();
+        return;
+      }
+      case 'SET_PHOTO_MODE': {
+        if (cmd.active && !this.photoMode.active) {
+          this.prevPhotoGameMode = this.gameMode;
+          this.prevPhotoSimPaused = this.simPaused;
+          this.prevPhotoFov = this.camera.fov;
+          this.prevPhotoStudioOpen = store.studioOpen;
+          this.photoMode = { ...this.photoMode, active: true };
+          this.simPaused = true;
+          this.gameMode = 'studio';
+          this.input.setGameMode('studio');
+          this.player.focusPoint(this.player.position);
+          this.camera.fov = this.photoMode.fov;
+          this.camera.updateProjectionMatrix();
+          store.setStudioOpen(false);
+          if (this.getPostStructureKey(this.graphics) !== this.postStructKey) {
+            this.setupPostProcessing();
+          } else if (this.postDofFocusUniform) {
+            this.postDofFocusUniform.value = this.photoMode.dofFocusDistance;
+          }
+          this.syncUIState();
+        } else if (!cmd.active && this.photoMode.active) {
+          this.photoMode = { ...this.photoMode, active: false };
+          this.gameMode = this.prevPhotoGameMode;
+          this.input.setGameMode(this.prevPhotoGameMode);
+          this.simPaused = this.prevPhotoSimPaused;
+          this.camera.fov = this.prevPhotoFov;
+          this.camera.updateProjectionMatrix();
+          store.setStudioOpen(this.prevPhotoStudioOpen);
+          if (this.getPostStructureKey(this.graphics) !== this.postStructKey) {
+            this.setupPostProcessing();
+          } else if (this.postDofFocusUniform) {
+            this.postDofFocusUniform.value = this.graphics.dofFocusDistance;
+          }
+          this.syncUIState();
+        }
+        return;
+      }
+      case 'UPDATE_PHOTO_SETTINGS': {
+        const merged: PhotoModeState = {
+          ...this.photoMode,
+          ...cmd.settings,
+          active: this.photoMode.active,
+        };
+        merged.fov = THREE.MathUtils.clamp(merged.fov, 28, 85);
+        merged.dofFocusDistance = THREE.MathUtils.clamp(merged.dofFocusDistance, 3, 120);
+        merged.vignette = THREE.MathUtils.clamp(merged.vignette, 0, 0.8);
+        this.photoMode = merged;
+        if (this.photoMode.active) {
+          this.camera.fov = this.photoMode.fov;
+          this.camera.updateProjectionMatrix();
+        }
+        if (this.getPostStructureKey(this.graphics) !== this.postStructKey) {
+          this.setupPostProcessing();
+        } else if (this.postDofFocusUniform) {
+          this.postDofFocusUniform.value = this.photoMode.active
+            ? this.photoMode.dofFocusDistance
+            : this.graphics.dofFocusDistance;
+        }
+        this.syncUIState();
+        return;
+      }
+      case 'TAKE_SCREENSHOT': {
+        this.audio.unlock();
+        this.pendingScreenshot = true;
+        return;
+      }
       case 'RESET_WORLD': {
         this.wanted.clear();
         this.props.resetAll();
@@ -1241,7 +1405,11 @@ export class MaynilaEngine {
     if (this.postNightUniform) this.postNightUniform.value = atmo.nightFactor;
     if (this.postRainUniform) this.postRainUniform.value = atmo.rainIntensity;
     if (this.postSunsetUniform) this.postSunsetUniform.value = atmo.sunsetFactor;
-    if (this.postDofFocusUniform) this.postDofFocusUniform.value = this.graphics.dofFocusDistance;
+    if (this.postDofFocusUniform) {
+      this.postDofFocusUniform.value = this.photoMode.active
+        ? this.photoMode.dofFocusDistance
+        : this.graphics.dofFocusDistance;
+    }
 
     const currentSpeedKmh = this.player.activeVehicle?.getSpeedKmh() ?? 0;
     if (this.postSpeedBlurUniform) {
@@ -1326,8 +1494,48 @@ export class MaynilaEngine {
         );
         this.wanted.update(FIXED_DT, this.player.position, atmo.nightFactor);
         this.city.update(FIXED_DT, atmo.nightFactor);
+
+        if (!this.photoMode.active) {
+          if (this.hasPrevPlayerPos) {
+            const dist = this.player.position.distanceTo(this.prevPlayerPos);
+            if (dist > 0.01 && dist < 40) {
+              this.missions.addDistanceMeters(dist);
+            }
+          }
+          this.prevPlayerPos.copy(this.player.position);
+          this.hasPrevPlayerPos = true;
+
+          const missionRes = this.missions.update(FIXED_DT, this.player.position, this.elapsed);
+          if (missionRes.event === 'checkpoint') {
+            this.audio.playCheckpoint();
+            if (missionRes.triggerWantedStars !== undefined) {
+              this.wanted.setStars(missionRes.triggerWantedStars, this.player.position);
+              this.ensureSceneGeometryNormals();
+            }
+            const nextLabel = this.missions.getState().checkpointLabel;
+            useGameStore
+              .getState()
+              .showToast(nextLabel ? `Checkpoint: ${nextLabel}` : 'Checkpoint reached!');
+          } else if (missionRes.event === 'completed') {
+            this.audio.playMissionComplete();
+            if (missionRes.triggerWantedStars !== undefined) {
+              this.wanted.setStars(missionRes.triggerWantedStars, this.player.position);
+              this.ensureSceneGeometryNormals();
+            }
+            const reward = missionRes.rewardPhp ?? 0;
+            useGameStore.getState().showToast(`Passed! +₱${reward.toLocaleString()}`);
+          } else if (missionRes.event === 'failed') {
+            this.audio.playMissionFail();
+            useGameStore.getState().showToast('Mission Failed');
+          }
+        }
       } else {
         this.player.update(FIXED_DT, this.input, this.camera, this.vehicles, this.gameMode, true);
+      }
+
+      if (this.photoMode.active && Math.abs(this.camera.fov - this.photoMode.fov) > 0.01) {
+        this.camera.fov = this.photoMode.fov;
+        this.camera.updateProjectionMatrix();
       }
 
       this.input.endFrame();
@@ -1358,6 +1566,7 @@ export class MaynilaEngine {
       distanceToShore: Math.max(0, this.player.position.x - this.layout.shoreX),
       wantedStars: this.wanted.getState().stars,
       nearestPoliceDist: this.wanted.getNearestUnitDistance(this.player.position),
+      drifting: Boolean(this.player.activeVehicle && this.input.isDown('Space')),
     });
 
     if (this.postProcessing) {
@@ -1370,6 +1579,11 @@ export class MaynilaEngine {
       }
     } else {
       this.renderer.render(this.scene, this.camera);
+    }
+
+    if (this.pendingScreenshot) {
+      this.pendingScreenshot = false;
+      this.captureScreenshot();
     }
 
     // Throttled HUD state sync (~15 Hz)
@@ -1448,11 +1662,90 @@ export class MaynilaEngine {
       vehicleBlips,
       trafficBlips: this.traffic.getBlips(),
       policeBlips: this.wanted.getPoliceBlips(),
+      missionBlips: this.missions.getBlips(),
+      mission: this.missions.getState(),
+      missionSummaries: this.missions.getSummaries(),
+      progress: this.missions.getProgress(),
+      radio: this.audio.getRadioState(),
+      photoMode: { ...this.photoMode },
       wanted: this.wanted.getState(),
       pedestrianCount: this.pedestrians.getCount(),
       propsBroken: this.props.getBrokenCount(),
       entities,
     });
+  }
+
+  private captureScreenshot(): void {
+    const store = useGameStore.getState();
+    try {
+      const w = this.canvas.width || window.innerWidth;
+      const h = this.canvas.height || window.innerHeight;
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const ctx = off.getContext('2d');
+      if (!ctx) return;
+
+      const filterCssMap: Record<PhotoFilter, string> = {
+        none: 'none',
+        sunset_gold: 'sepia(0.28) saturate(1.38) contrast(1.06)',
+        noir: 'grayscale(1) contrast(1.18) brightness(0.96)',
+        neon_cyber: 'saturate(1.48) contrast(1.14) hue-rotate(8deg)',
+        tropical_film: 'sepia(0.16) saturate(1.26) contrast(1.05) brightness(1.04)',
+      };
+      ctx.filter = filterCssMap[this.photoMode.filter] ?? 'none';
+      ctx.drawImage(this.canvas, 0, 0, w, h);
+      ctx.filter = 'none';
+
+      // Match PhotoModeOverlay tint gradients
+      if (this.photoMode.filter === 'sunset_gold') {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, 'rgba(251, 146, 60, 0.14)');
+        grad.addColorStop(0.55, 'rgba(244, 63, 94, 0.06)');
+        grad.addColorStop(1, 'rgba(120, 53, 15, 0.18)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      } else if (this.photoMode.filter === 'noir') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+        ctx.fillRect(0, 0, w, h);
+      } else if (this.photoMode.filter === 'neon_cyber') {
+        const grad = ctx.createLinearGradient(0, 0, w, h);
+        grad.addColorStop(0, 'rgba(217, 70, 239, 0.13)');
+        grad.addColorStop(1, 'rgba(14, 165, 233, 0.14)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      } else if (this.photoMode.filter === 'tropical_film') {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, 'rgba(45, 212, 191, 0.08)');
+        grad.addColorStop(1, 'rgba(251, 191, 36, 0.08)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      const vig = THREE.MathUtils.clamp(this.photoMode.vignette, 0, 0.8);
+      if (vig > 0.005) {
+        const rInner = Math.min(w, h) * 0.34;
+        const rOuter = Math.hypot(w, h) * 0.54;
+        const vigGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, rInner, w * 0.5, h * 0.5, rOuter);
+        vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        vigGrad.addColorStop(1, `rgba(0,0,0,${vig.toFixed(2)})`);
+        ctx.fillStyle = vigGrad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      const dataUrl = off.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.download = `maynila-photo-${Date.now()}.png`;
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      this.audio.playShutter();
+      store.showToast('Photo saved!');
+    } catch {
+      store.showToast('Could not capture photo');
+    }
   }
 
   dispose(): void {
@@ -1466,6 +1759,7 @@ export class MaynilaEngine {
     this.input?.dispose();
     this.player?.dispose();
     this.audio.dispose();
+    this.missions?.dispose();
     this.wanted?.dispose();
     this.props?.dispose();
     this.pedestrians?.dispose();

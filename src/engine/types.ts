@@ -289,16 +289,90 @@ export interface EntitySummary {
   isActive?: boolean;
 }
 
-export interface MinimapBlip {
+export type MinimapBlip = {
   id: string;
   x: number;
   z: number;
   yaw: number;
-  kind: 'vehicle' | 'traffic' | 'landmark' | 'police' | 'heli';
+  kind: 'vehicle' | 'traffic' | 'landmark' | 'police' | 'heli' | 'checkpoint' | 'mission_start';
   vehicleType?: VehicleType;
   color?: string;
   label?: string;
+};
+
+export type MissionStatus = 'idle' | 'active' | 'completed' | 'failed';
+
+export interface MissionSummary {
+  id: string;
+  title: string;
+  subtitle: string;
+  district: DistrictId;
+  rewardPhp: number;
+  timeLimitSec: number;
+  recommendedVehicle: VehicleType;
+  completed: boolean;
+  bestTimeSec: number | null;
 }
+
+export interface MissionState {
+  status: MissionStatus;
+  activeMissionId: string | null;
+  activeTitle: string | null;
+  checkpointIndex: number;
+  checkpointTotal: number;
+  checkpointLabel: string | null;
+  distanceToCheckpoint: number;
+  timeRemainingSec: number;
+  lastRewardPhp: number;
+  lastResultTitle: string | null;
+  resultBannerTimer: number;
+}
+
+export interface ProgressState {
+  cashPhp: number;
+  completedMissionIds: string[];
+  bestTimesSec: Record<string, number>;
+  totalDistanceKm: number;
+  totalMissionsCompleted: number;
+}
+
+export type RadioStationId =
+  | 'off'
+  | 'baywalk_lofi'
+  | 'bgc_synth'
+  | 'poblacion_funk'
+  | 'manila_ambient';
+
+export interface RadioState {
+  stationId: RadioStationId;
+  freq: string;
+  name: string;
+  trackTitle: string;
+  volume: number;
+  isPlaying: boolean;
+}
+
+export type PhotoFilter = 'none' | 'sunset_gold' | 'noir' | 'neon_cyber' | 'tropical_film';
+
+export interface PhotoModeState {
+  active: boolean;
+  filter: PhotoFilter;
+  fov: number;
+  dofEnabled: boolean;
+  dofFocusDistance: number;
+  hideHud: boolean;
+  vignette: number;
+}
+
+export const DEFAULT_PHOTO_MODE: PhotoModeState = {
+  active: false,
+  filter: 'none',
+  fov: 50,
+  dofEnabled: false,
+  dofFocusDistance: 14,
+  hideHud: false,
+  vignette: 0.2,
+};
 
 export interface WorldSnapshot {
   version: 1;
@@ -404,6 +478,39 @@ export type EngineCommand =
     }
   | {
       type: 'RESET_PROPS';
+    }
+  | {
+      type: 'START_MISSION';
+      missionId: string;
+    }
+  | {
+      type: 'ABANDON_MISSION';
+    }
+  | {
+      type: 'RESET_PROGRESS';
+    }
+  | {
+      type: 'SET_RADIO_STATION';
+      stationId: RadioStationId;
+    }
+  | {
+      type: 'CYCLE_RADIO_STATION';
+      dir?: 1 | -1;
+    }
+  | {
+      type: 'SET_RADIO_VOLUME';
+      volume: number;
+    }
+  | {
+      type: 'SET_PHOTO_MODE';
+      active: boolean;
+    }
+  | {
+      type: 'UPDATE_PHOTO_SETTINGS';
+      settings: Partial<PhotoModeState>;
+    }
+  | {
+      type: 'TAKE_SCREENSHOT';
     };
 
 export interface CommandRecord {

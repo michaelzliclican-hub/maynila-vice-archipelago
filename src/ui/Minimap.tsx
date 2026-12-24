@@ -12,6 +12,7 @@ export function Minimap() {
   const vehicleBlips = useGameStore((s) => s.vehicleBlips);
   const trafficBlips = useGameStore((s) => s.trafficBlips);
   const policeBlips = useGameStore((s) => s.policeBlips);
+  const missionBlips = useGameStore((s) => s.missionBlips);
   const wanted = useGameStore((s) => s.wanted);
   const district = useGameStore((s) => s.district);
 
@@ -180,6 +181,59 @@ export function Minimap() {
       }
     }
 
+    // Mission start markers & active checkpoint guide line / pulsing beacon
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
+    for (const mb of missionBlips) {
+      const p = toLocal(mb.x, mb.z);
+      if (mb.kind === 'mission_start') {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.fillStyle = mb.color ?? '#22d3ee';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -5);
+        ctx.lineTo(4.5, 0);
+        ctx.lineTo(0, 5);
+        ctx.lineTo(-4.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (mb.kind === 'checkpoint') {
+        // Dashed amber guide line from player center to checkpoint
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Clamp pulsing gold beacon to radar rim if checkpoint is far away
+        const dist = Math.hypot(p.x, p.y);
+        const maxR = radius - 9;
+        const bx = dist > maxR && dist > 0.001 ? (p.x / dist) * maxR : p.x;
+        const by = dist > maxR && dist > 0.001 ? (p.y / dist) * maxR : p.y;
+
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.25 + pulse * 0.35).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(bx, by, 6 + pulse * 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = mb.color ?? '#facc15';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
 
     // Player heading chevron centered
@@ -220,7 +274,7 @@ export function Minimap() {
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, wanted.stars, district]);
+  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, wanted.stars, district]);
 
   return (
     <div className="relative pointer-events-none">

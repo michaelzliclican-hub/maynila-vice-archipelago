@@ -29,6 +29,9 @@ export class InputManager {
   private onToggleSunglasses?: () => void;
   private onAddWantedStar?: () => void;
   private onClearWanted?: () => void;
+  private onCycleRadio?: () => void;
+  private onTogglePhotoMode?: () => void;
+  private onEscape?: () => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -41,6 +44,9 @@ export class InputManager {
       onToggleSunglasses?: () => void;
       onAddWantedStar?: () => void;
       onClearWanted?: () => void;
+      onCycleRadio?: () => void;
+      onTogglePhotoMode?: () => void;
+      onEscape?: () => void;
     } = {},
   ) {
     this.canvas = canvas;
@@ -52,6 +58,9 @@ export class InputManager {
     this.onToggleSunglasses = callbacks.onToggleSunglasses;
     this.onAddWantedStar = callbacks.onAddWantedStar;
     this.onClearWanted = callbacks.onClearWanted;
+    this.onCycleRadio = callbacks.onCycleRadio;
+    this.onTogglePhotoMode = callbacks.onTogglePhotoMode;
+    this.onEscape = callbacks.onEscape;
 
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -74,6 +83,13 @@ export class InputManager {
     if (e.code === 'F1') {
       e.preventDefault();
       this.onToggleStudio?.();
+      return;
+    }
+
+    if (e.code === 'Escape') {
+      if (!e.repeat) {
+        this.onEscape?.();
+      }
       return;
     }
 
@@ -113,6 +129,10 @@ export class InputManager {
         this.onFlip?.();
       } else if (e.code === 'KeyG' && this.gameMode === 'play') {
         this.onToggleSunglasses?.();
+      } else if (e.code === 'KeyB') {
+        this.onCycleRadio?.();
+      } else if (e.code === 'KeyP') {
+        this.onTogglePhotoMode?.();
       } else if (e.code === 'Digit1') {
         this.onQuickWeather?.(0);
       } else if (e.code === 'Digit2') {

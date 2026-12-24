@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { MaynilaEngine } from '@/engine/Engine';
 import { useGameStore } from '@/state/gameStore';
 import { HudOverlay } from '@/ui/HudOverlay';
+import { PhotoModeOverlay } from '@/ui/PhotoModeOverlay';
 import { WorldStudioDrawer } from '@/ui/WorldStudioDrawer';
 
 export function App() {
@@ -34,6 +35,7 @@ export function App() {
       {initialized && !errorMessage && (
         <>
           <HudOverlay />
+          <PhotoModeOverlay />
           <WorldStudioDrawer />
         </>
       )}

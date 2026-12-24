@@ -64,6 +64,28 @@ function formatSummary(cmd: EngineCommand): string {
       return 'Wanted cleared';
     case 'RESET_PROPS':
       return 'Street props restored';
+    case 'START_MISSION':
+      return `Start mission → ${cmd.missionId}`;
+    case 'ABANDON_MISSION':
+      return 'Abandon mission';
+    case 'RESET_PROGRESS':
+      return 'Reset progression';
+    case 'SET_RADIO_STATION':
+      return `Radio → ${cmd.stationId}`;
+    case 'CYCLE_RADIO_STATION':
+      return cmd.dir === -1 ? 'Radio prev station' : 'Radio next station';
+    case 'SET_RADIO_VOLUME':
+      return `Radio volume → ${Math.round(cmd.volume * 100)}%`;
+    case 'SET_PHOTO_MODE':
+      return cmd.active ? 'Photo Mode entered' : 'Photo Mode exited';
+    case 'UPDATE_PHOTO_SETTINGS': {
+      const keys = Object.keys(cmd.settings);
+      return keys.length === 1
+        ? `Photo → ${keys[0]}`
+        : `Photo settings (${keys.length} updated)`;
+    }
+    case 'TAKE_SCREENSHOT':
+      return 'Capture PNG screenshot';
   }
 }
 

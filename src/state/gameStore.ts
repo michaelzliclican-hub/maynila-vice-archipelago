@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { CommandBus } from '@/engine/CommandBus';
 import {
+  DEFAULT_PHOTO_MODE,
   GRAPHICS_PRESETS,
   loadGraphicsSettings,
   sanitizeGraphicsSettings,
@@ -12,6 +13,11 @@ import {
   type GameMode,
   type GraphicsSettings,
   type MinimapBlip,
+  type MissionState,
+  type MissionSummary,
+  type PhotoModeState,
+  type ProgressState,
+  type RadioState,
   type RendererBackend,
   type Vec3,
   type VehicleType,
@@ -49,6 +55,12 @@ export interface GameUIState {
   trafficBlips: MinimapBlip[];
   vehicleBlips: MinimapBlip[];
   policeBlips: MinimapBlip[];
+  missionBlips: MinimapBlip[];
+  mission: MissionState;
+  missionSummaries: MissionSummary[];
+  progress: ProgressState;
+  radio: RadioState;
+  photoMode: PhotoModeState;
   wanted: WantedState;
   pedestrianCount: number;
   propsBroken: number;
@@ -97,6 +109,37 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   trafficBlips: [],
   vehicleBlips: [],
   policeBlips: [],
+  missionBlips: [],
+  mission: {
+    status: 'idle',
+    activeMissionId: null,
+    activeTitle: null,
+    checkpointIndex: 0,
+    checkpointTotal: 0,
+    checkpointLabel: null,
+    distanceToCheckpoint: 0,
+    timeRemainingSec: 0,
+    lastRewardPhp: 0,
+    lastResultTitle: null,
+    resultBannerTimer: 0,
+  },
+  missionSummaries: [],
+  progress: {
+    cashPhp: 0,
+    completedMissionIds: [],
+    bestTimesSec: {},
+    totalDistanceKm: 0,
+    totalMissionsCompleted: 0,
+  },
+  radio: {
+    stationId: 'off',
+    freq: 'OFF',
+    name: 'Radio Off',
+    trackTitle: 'Manila Bay Live',
+    volume: 0.55,
+    isPlaying: false,
+  },
+  photoMode: { ...DEFAULT_PHOTO_MODE },
   wanted: {
     stars: 0,
     heat: 0,
@@ -122,6 +165,13 @@ export const useGameStore = create<GameUIState>((set, get) => ({
     } else if (cmd.type === 'SET_GRAPHICS_SETTINGS') {
       const merged = sanitizeGraphicsSettings({ ...get().graphics, ...cmd.settings });
       set({ graphics: merged });
+    } else if (cmd.type === 'SET_PHOTO_MODE') {
+      set({ photoMode: { ...get().photoMode, active: cmd.active } });
+    } else if (cmd.type === 'UPDATE_PHOTO_SETTINGS') {
+      set({ photoMode: { ...get().photoMode, ...cmd.settings } });
+    } else if (cmd.type === 'SET_RADIO_VOLUME') {
+      const clamped = Math.max(0, Math.min(1, cmd.volume));
+      set({ radio: { ...get().radio, volume: clamped } });
     }
     commandBus.dispatch(cmd);
     set({ commandHistory: commandBus.getHistory(12) });

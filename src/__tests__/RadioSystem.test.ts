@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest';
+import {
+  RADIO_STATIONS,
+  RadioSystem,
+  clampRadioVolume,
+  getNextRadioStation,
+  getRadioStationInfo,
+} from '@/audio/RadioSystem';
+import { AudioEngine } from '@/audio/AudioEngine';
+
+describe('RadioSystem pure helpers', () => {
+  it('exposes the 5 stations in exact contract order', () => {
+    expect(RADIO_STATIONS).toHaveLength(5);
+    expect(RADIO_STATIONS.map((s) => s.id)).toEqual([
+      'off',
+      'baywalk_lofi',
+      'bgc_synth',
+      'poblacion_funk',
+      'manila_ambient',
+    ]);
+
+    expect(getRadioStationInfo('off')).toEqual({
+      id: 'off',
+      freq: 'OFF',
+      name: 'Radio Off',
+      genre: 'Ambient City',
+      bpm: 0,
+      trackTitle: 'Manila Bay Live',
+    });
+    expect(getRadioStationInfo('baywalk_lofi')).toEqual({
+      id: 'baywalk_lofi',
+      freq: '89.9',
+      name: 'Baywalk Lo-Fi',
+      genre: 'Sunset Chill',
+      bpm: 82,
+      trackTitle: 'Golden Hour on Roxas',
+    });
+    expect(getRadioStationInfo('bgc_synth')).toEqual({
+      id: 'bgc_synth',
+      freq: '94.7',
+      name: 'BGC Night Synth',
+      genre: 'Synthwave',
+      bpm: 118,
+      trackTitle: 'Ayala Neon Drift',
+    });
+    expect(getRadioStationInfo('poblacion_funk')).toEqual({
+      id: 'poblacion_funk',
+      freq: '101.3',
+      name: 'Poblacion Funk',
+      genre: 'Manila Groove',
+      bpm: 108,
+      trackTitle: 'Jeepney Disco',
+    });
+    expect(getRadioStationInfo('manila_ambient')).toEqual({
+      id: 'manila_ambient',
+      freq: '105.1',
+      name: 'Manila Monsoon FM',
+      genre: 'Rainy Ambient',
+      bpm: 68,
+      trackTitle: 'Pasig Mist & Chords',
+    });
+  });
+
+  it('wraps forward and backward cleanly in getNextRadioStation', () => {
+    expect(getNextRadioStation('off', 1)).toBe('baywalk_lofi');
+    expect(getNextRadioStation('baywalk_lofi', 1)).toBe('bgc_synth');
+    expect(getNextRadioStation('bgc_synth', 1)).toBe('poblacion_funk');
+    expect(getNextRadioStation('poblacion_funk', 1)).toBe('manila_ambient');
+    expect(getNextRadioStation('manila_ambient', 1)).toBe('off');
+
+    expect(getNextRadioStation('off', -1)).toBe('manila_ambient');
+    expect(getNextRadioStation('manila_ambient', -1)).toBe('poblacion_funk');
+    expect(getNextRadioStation('poblacion_funk', -1)).toBe('bgc_synth');
+    expect(getNextRadioStation('bgc_synth', -1)).toBe('baywalk_lofi');
+    expect(getNextRadioStation('baywalk_lofi', -1)).toBe('off');
+
+    // Default direction is forward
+    expect(getNextRadioStation('off')).toBe('baywalk_lofi');
+  });
+
+  it('clamps volume to [0, 1] and handles NaN/Infinity', () => {
+    expect(clampRadioVolume(0.5)).toBe(0.5);
+    expect(clampRadioVolume(0)).toBe(0);
+    expect(clampRadioVolume(1)).toBe(1);
+    expect(clampRadioVolume(-0.4)).toBe(0);
+    expect(clampRadioVolume(1.8)).toBe(1);
+    expect(clampRadioVolume(Number.NaN)).toBe(0);
+    expect(clampRadioVolume(-Infinity)).toBe(0);
+    expect(clampRadioVolume(Infinity)).toBe(1);
+  });
+});
+
+describe('RadioSystem headless lifecycle (no AudioContext)', () => {
+  it('updates station, volume, mute, update, and dispose safely', () => {
+    const radio = new RadioSystem();
+
+    const initial = radio.getState();
+    expect(initial.stationId).toBe('off');
+    expect(initial.freq).toBe('OFF');
+    expect(initial.isPlaying).toBe(false);
+    expect(initial.volume).toBeGreaterThanOrEqual(0);
+    expect(initial.volume).toBeLessThanOrEqual(1);
+
+    const s1 = radio.setStation('bgc_synth');
+    expect(s1.stationId).toBe('bgc_synth');
+    expect(s1.freq).toBe('94.7');
+    expect(s1.name).toBe('BGC Night Synth');
+    expect(s1.trackTitle).toBe('Ayala Neon Drift');
+    expect(s1.isPlaying).toBe(true);
+
+    const s2 = radio.cycleStation(1);
+    expect(s2.stationId).toBe('poblacion_funk');
+    expect(s2.isPlaying).toBe(true);
+
+    const s3 = radio.cycleStation(-1);
+    expect(s3.stationId).toBe('bgc_synth');
+
+    expect(radio.setVolume(1.4).volume).toBe(1);
+    expect(radio.setVolume(-0.2).volume).toBe(0);
+    expect(radio.setVolume(Number.NaN).volume).toBe(0);
+    expect(radio.setVolume(0.72).volume).toBe(0.72);
+
+    // Must not throw without AudioContext
+    expect(() => radio.setMuted(true)).not.toThrow();
+    expect(() => radio.update(0.016, true)).not.toThrow();
+    expect(() => radio.update(0.016, false)).not.toThrow();
+
+    radio.dispose();
+    expect(radio.getState().isPlaying).toBe(false);
+    expect(() => radio.update(0.016, true)).not.toThrow();
+  });
+
+  it('integrates safely through AudioEngine without AudioContext', () => {
+    const engine = new AudioEngine();
+    expect(engine.getRadioState().stationId).toBe('off');
+    expect(engine.setRadioStation('baywalk_lofi').freq).toBe('89.9');
+    expect(engine.cycleRadioStation(-1).stationId).toBe('off');
+    expect(engine.cycleRadioStation(1).stationId).toBe('baywalk_lofi');
+    expect(engine.setRadioVolume(0.8).volume).toBe(0.8);
+
+    expect(() =>
+      engine.update({
+        inVehicle: true,
+        vehicleType: 'jeepney',
+        speedKmh: 60,
+        rainIntensity: 0.4,
+        distanceToShore: 30,
+        drifting: true,
+      })
+    ).not.toThrow();
+    expect(() => engine.playCheckpoint()).not.toThrow();
+    expect(() => engine.playMissionComplete()).not.toThrow();
+    expect(() => engine.playMissionFail()).not.toThrow();
+    expect(() => engine.playShutter()).not.toThrow();
+    expect(() => engine.dispose()).not.toThrow();
+  });
+});

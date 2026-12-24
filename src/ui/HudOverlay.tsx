@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import {
+  Aperture,
   Camera,
   CloudRain,
   Moon,
+  Radio,
   SlidersHorizontal,
   Sun,
   Sunset,
@@ -18,6 +20,13 @@ function formatClock(hours: number): string {
   const h = Math.floor(((hours % 24) + 24) % 24);
   const m = Math.floor((hours - Math.floor(hours)) * 60);
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+}
+
+function formatTimer(sec: number): string {
+  const clamped = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
 export function HudOverlay() {
@@ -39,9 +48,15 @@ export function HudOverlay() {
   const toastMessage = useGameStore((s) => s.toastMessage);
   const studioOpen = useGameStore((s) => s.studioOpen);
   const wanted = useGameStore((s) => s.wanted);
+  const mission = useGameStore((s) => s.mission);
+  const progress = useGameStore((s) => s.progress);
+  const radio = useGameStore((s) => s.radio);
+  const photoMode = useGameStore((s) => s.photoMode);
 
   const dispatch = useGameStore((s) => s.dispatch);
   const toggleStudioOpen = useGameStore((s) => s.toggleStudioOpen);
+
+  if (photoMode.active) return null;
 
   const WeatherIcon =
     weather === 'monsoon'
@@ -71,6 +86,19 @@ export function HudOverlay() {
             <span className="text-white/40">•</span>
             <span className="uppercase text-sky-200">
               {gameMode === 'studio' ? 'STUDIO FREE-FLY' : WEATHER_LABELS[weather]}
+            </span>
+          </div>
+          {/* Compact Cash & Progression Pill */}
+          <div
+            data-testid="progress-pill"
+            className="w-fit hud-glass rounded-full px-3 py-1 flex items-center gap-2 text-[11px] font-bold border border-emerald-400/25"
+          >
+            <span className="text-emerald-300 tabular-nums">
+              ₱ {progress.cashPhp.toLocaleString()}
+            </span>
+            <span className="text-white/30">•</span>
+            <span className="text-amber-200 tabular-nums">
+              {progress.totalMissionsCompleted}/6
             </span>
           </div>
         </div>
@@ -111,6 +139,16 @@ export function HudOverlay() {
             >
               <Camera className="w-4 h-4 text-sky-300" />
               <span className="hidden sm:inline">{cameraPreset}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="photo-mode-btn"
+              onClick={() => dispatch({ type: 'SET_PHOTO_MODE', active: true })}
+              className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
+              title="Photo Mode (P)"
+            >
+              <Aperture className="w-4 h-4 text-amber-300" />
             </button>
 
             <button
@@ -176,9 +214,90 @@ export function HudOverlay() {
         </div>
       </div>
 
+      {/* Active Mission Objective Banner (Top-Center) */}
+      {mission.status === 'active' && (
+        <div
+          data-testid="mission-banner"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto hud-glass rounded-2xl px-4 py-2 border border-amber-400/50 shadow-2xl flex items-center gap-3.5 max-w-[90vw]"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black tracking-[0.18em] uppercase text-amber-300 truncate">
+                {mission.activeTitle ?? 'ACTIVE MISSION'}
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/30 tabular-nums shrink-0">
+                Checkpoint {mission.checkpointIndex + 1}/{Math.max(1, mission.checkpointTotal)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-white/85 mt-0.5">
+              <span className="truncate font-semibold">{mission.checkpointLabel ?? 'Reach waypoint'}</span>
+              <span className="text-white/35">•</span>
+              <span className="font-mono text-sky-300 font-bold tabular-nums shrink-0">
+                {Math.round(mission.distanceToCheckpoint)}m
+              </span>
+            </div>
+          </div>
+
+          <div className="w-px h-7 bg-white/15 shrink-0" />
+
+          <div
+            className={`font-mono text-base font-black tabular-nums shrink-0 ${
+              mission.timeRemainingSec <= 15 ? 'text-rose-400 animate-pulse' : 'text-white'
+            }`}
+          >
+            {formatTimer(mission.timeRemainingSec)}
+          </div>
+
+          <button
+            type="button"
+            data-testid="mission-abandon-btn"
+            onClick={() => dispatch({ type: 'ABANDON_MISSION' })}
+            className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-[10px] font-bold text-rose-200 uppercase tracking-wider cursor-pointer shrink-0 transition"
+          >
+            Abandon
+          </button>
+        </div>
+      )}
+
+      {/* Mission Result Flash Banner (Center) */}
+      {mission.resultBannerTimer > 0 &&
+        (mission.status === 'completed' || mission.status === 'failed') && (
+          <div
+            data-testid="mission-result-banner"
+            className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center"
+          >
+            <div
+              className={`hud-glass rounded-2xl px-8 py-5 border-2 shadow-2xl text-center ${
+                mission.status === 'completed'
+                  ? 'border-amber-400/80 shadow-amber-900/40'
+                  : 'border-rose-500/80 shadow-rose-950/50'
+              }`}
+            >
+              <div
+                className={`text-2xl sm:text-3xl font-black tracking-[0.2em] uppercase hud-text-shadow ${
+                  mission.status === 'completed' ? 'text-amber-300' : 'text-rose-400'
+                }`}
+              >
+                {mission.status === 'completed'
+                  ? `MISSION PASSED (+₱${mission.lastRewardPhp.toLocaleString()})`
+                  : 'MISSION FAILED'}
+              </div>
+              {mission.lastResultTitle && (
+                <div className="text-xs font-semibold tracking-widest uppercase text-white/80 mt-1.5">
+                  {mission.lastResultTitle}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full hud-glass border border-amber-300/40 text-xs font-bold tracking-wide text-amber-200 shadow-2xl">
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full hud-glass border border-amber-300/40 text-xs font-bold tracking-wide text-amber-200 shadow-2xl ${
+            mission.status === 'active' ? 'top-[128px]' : 'top-20'
+          }`}
+        >
           {toastMessage}
         </div>
       )}
@@ -205,6 +324,10 @@ export function HudOverlay() {
             <span>Jeepney Air Horn</span>
             <span className="font-mono text-amber-200">C</span>
             <span>Camera Angle</span>
+            <span className="font-mono text-amber-200">B</span>
+            <span>Cycle Car Radio</span>
+            <span className="font-mono text-amber-200">P</span>
+            <span>Photo Mode</span>
             <span className="font-mono text-amber-200">R</span>
             <span>Flip Vehicle Upright</span>
             <span className="font-mono text-amber-200">G</span>
@@ -239,6 +362,50 @@ export function HudOverlay() {
         <Minimap />
 
         <div className="flex flex-col items-end gap-2">
+          {/* Car Radio Chip */}
+          <button
+            type="button"
+            data-testid="radio-chip"
+            onClick={() => dispatch({ type: 'CYCLE_RADIO_STATION', dir: 1 })}
+            title="Click or press B to cycle Car Radio"
+            className="pointer-events-auto hud-glass rounded-xl px-3 py-1.5 border border-white/15 hover:bg-white/15 transition flex items-center gap-2.5 text-left cursor-pointer max-w-[240px]"
+          >
+            <Radio
+              className={`w-3.5 h-3.5 shrink-0 ${
+                radio.isPlaying ? 'text-amber-300' : 'text-white/45'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 leading-none">
+                <span className="text-[10px] font-black tracking-wider text-amber-300 tabular-nums">
+                  {radio.freq}
+                </span>
+                <span className="text-[10px] font-bold text-white/90 truncate">
+                  {radio.name}
+                </span>
+              </div>
+              <div className="text-[9px] text-white/55 truncate mt-0.5 leading-none">
+                {radio.isPlaying ? radio.trackTitle : 'Press B to tune'}
+              </div>
+            </div>
+            {radio.isPlaying && (
+              <div className="flex items-end gap-0.5 h-3.5 shrink-0" aria-hidden="true">
+                <span
+                  className="w-0.5 h-2 rounded-full bg-amber-300 animate-pulse"
+                  style={{ animationDuration: '0.55s' }}
+                />
+                <span
+                  className="w-0.5 h-3.5 rounded-full bg-rose-400 animate-pulse"
+                  style={{ animationDuration: '0.45s', animationDelay: '0.15s' }}
+                />
+                <span
+                  className="w-0.5 h-2.5 rounded-full bg-sky-300 animate-pulse"
+                  style={{ animationDuration: '0.6s', animationDelay: '0.3s' }}
+                />
+              </div>
+            )}
+          </button>
+
           {inVehicle ? (
             <div className="hud-glass rounded-2xl px-5 py-3 min-w-[180px] text-right border border-white/20">
               <div className="text-[10px] font-black tracking-[0.18em] text-amber-300 uppercase">

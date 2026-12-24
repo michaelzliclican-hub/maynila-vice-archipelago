@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import {
+  Aperture,
   Car,
+  CheckCircle2,
   CloudRain,
   Download,
+  Flag,
   MapPin,
   Moon,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -22,9 +26,11 @@ import { parseSnapshot, serializeSnapshot } from '@/engine/CommandBus';
 import {
   GRAPHICS_PRESETS,
   TELEPORT_PRESETS,
+  VEHICLE_LABELS,
   type AntiAliasingMode,
   type GraphicsPreset,
   type GraphicsSettings,
+  type RadioStationId,
   type VehicleType,
   type WeatherPreset,
 } from '@/engine/types';
@@ -97,12 +103,16 @@ export function WorldStudioDrawer() {
   const graphics = useGameStore((s) => s.graphics);
   const wanted = useGameStore((s) => s.wanted);
   const propsBroken = useGameStore((s) => s.propsBroken);
+  const mission = useGameStore((s) => s.mission);
+  const missionSummaries = useGameStore((s) => s.missionSummaries);
+  const progress = useGameStore((s) => s.progress);
+  const radio = useGameStore((s) => s.radio);
   const dispatch = useGameStore((s) => s.dispatch);
   const undo = useGameStore((s) => s.undo);
   const getSnapshot = useGameStore((s) => s.getSnapshot);
   const showToast = useGameStore((s) => s.showToast);
 
-  const [tab, setTab] = useState<'world' | 'graphics' | 'spawn' | 'io' | 'ai'>('world');
+  const [tab, setTab] = useState<'world' | 'graphics' | 'spawn' | 'missions' | 'io' | 'ai'>('world');
   const [importText, setImportText] = useState('');
 
   if (!studioOpen) return null;
@@ -247,11 +257,12 @@ export function WorldStudioDrawer() {
       </div>
 
       {/* Tabs */}
-      <div className="px-2.5 pt-2 flex gap-1 border-b border-white/10">
+      <div className="px-2 pt-2 flex gap-0.5 border-b border-white/10">
         {([
           ['world', 'Atmos'],
           ['graphics', 'Graphics'],
           ['spawn', 'Spawn'],
+          ['missions', 'Missions'],
           ['io', 'I/O'],
           ['ai', 'AI'],
         ] as const).map(([id, label]) => (
@@ -260,7 +271,7 @@ export function WorldStudioDrawer() {
             type="button"
             data-testid={`studio-tab-${id}`}
             onClick={() => setTab(id)}
-            className={`flex-1 pb-2 text-[11px] font-bold whitespace-nowrap border-b-2 cursor-pointer ${
+            className={`flex-1 pb-2 px-0.5 text-[10px] font-bold whitespace-nowrap border-b-2 cursor-pointer ${
               tab === id
                 ? 'border-amber-400 text-amber-300'
                 : 'border-transparent text-white/55 hover:text-white/85'
@@ -882,6 +893,188 @@ export function WorldStudioDrawer() {
               </div>
             </div>
           </>
+        )}
+
+        {tab === 'missions' && (
+          <div className="space-y-3.5">
+            {/* Progress Summary Card */}
+            <div className="p-3 rounded-xl bg-slate-950/55 border border-white/12 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black tracking-widest uppercase text-amber-300 flex items-center gap-1">
+                  <Flag className="w-3 h-3" /> Progress
+                </span>
+                <button
+                  type="button"
+                  data-testid="reset-progress-btn"
+                  onClick={() => dispatch({ type: 'RESET_PROGRESS' })}
+                  className="text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer"
+                >
+                  Reset Progress
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="rounded-lg bg-white/6 py-1.5 px-1 border border-white/8">
+                  <div className="text-xs font-black text-emerald-300 tabular-nums">
+                    ₱{progress.cashPhp.toLocaleString()}
+                  </div>
+                  <div className="text-[9px] text-white/45 uppercase">Cash</div>
+                </div>
+                <div className="rounded-lg bg-white/6 py-1.5 px-1 border border-white/8">
+                  <div className="text-xs font-black text-amber-200 tabular-nums">
+                    {progress.totalMissionsCompleted}/6
+                  </div>
+                  <div className="text-[9px] text-white/45 uppercase">Done</div>
+                </div>
+                <div className="rounded-lg bg-white/6 py-1.5 px-1 border border-white/8">
+                  <div className="text-xs font-black text-sky-300 tabular-nums">
+                    {progress.totalDistanceKm.toFixed(1)} km
+                  </div>
+                  <div className="text-[9px] text-white/45 uppercase">Driven</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Mission List */}
+            <div className="space-y-2">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                City Missions
+              </div>
+              {missionSummaries.length === 0 ? (
+                <div className="p-3 rounded-xl bg-white/6 border border-white/10 text-[11px] text-white/55 text-center">
+                  Missions are initializing…
+                </div>
+              ) : (
+                missionSummaries.map((m) => {
+                  const isActive =
+                    mission.status === 'active' && mission.activeMissionId === m.id;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`p-2.5 rounded-xl border space-y-2 transition ${
+                        isActive
+                          ? 'bg-amber-500/15 border-amber-400/60'
+                          : 'bg-white/6 border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {m.completed && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            )}
+                            <span className="font-bold text-[11px] text-white truncate">
+                              {m.title}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-white/55 leading-snug mt-0.5">
+                            {m.subtitle}
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-black text-emerald-300 shrink-0 tabular-nums">
+                          ₱{m.rewardPhp.toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1.5 text-[9px]">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                          <span className="uppercase px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">
+                            {m.district}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-white/8 text-white/75 font-semibold truncate">
+                            {VEHICLE_LABELS[m.recommendedVehicle]}
+                          </span>
+                          <span className="font-mono text-white/55 tabular-nums">
+                            {m.timeLimitSec}s
+                          </span>
+                          {m.bestTimeSec !== null && (
+                            <span className="font-mono text-amber-300 tabular-nums">
+                              Best {m.bestTimeSec.toFixed(1)}s
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`mission-start-${m.id}`}
+                          onClick={() =>
+                            isActive
+                              ? dispatch({ type: 'ABANDON_MISSION' })
+                              : dispatch({ type: 'START_MISSION', missionId: m.id })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer transition border ${
+                            isActive
+                              ? 'bg-rose-500/25 border-rose-400/60 text-rose-200 hover:bg-rose-500/40'
+                              : 'bg-amber-500/25 border-amber-400/60 text-amber-200 hover:bg-amber-500/40'
+                          }`}
+                        >
+                          {isActive ? 'Abandon' : 'Start'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Quick Car Radio Controls */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between text-[10px] font-black tracking-widest uppercase text-white/60">
+                <span className="flex items-center gap-1">
+                  <Radio className="w-3 h-3 text-amber-300" /> Car Radio
+                </span>
+                <span className="font-mono text-amber-300">
+                  {Math.round(radio.volume * 100)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {([
+                  ['off', 'OFF'],
+                  ['baywalk_lofi', '89.9'],
+                  ['bgc_synth', '94.7'],
+                  ['poblacion_funk', '101.3'],
+                  ['manila_ambient', '105.1'],
+                ] as Array<[RadioStationId, string]>).map(([stationId, label]) => {
+                  const active = radio.stationId === stationId;
+                  return (
+                    <button
+                      key={stationId}
+                      type="button"
+                      data-testid={`radio-pill-${stationId}`}
+                      onClick={() => dispatch({ type: 'SET_RADIO_STATION', stationId })}
+                      className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
+                        active
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/6 border-white/10 text-white/75 hover:bg-white/12'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                data-testid="radio-volume-slider"
+                value={radio.volume}
+                onChange={(e) =>
+                  dispatch({ type: 'SET_RADIO_VOLUME', volume: parseFloat(e.target.value) })
+                }
+                className="w-full studio-slider"
+              />
+            </div>
+
+            {/* Open Photo Mode Button */}
+            <button
+              type="button"
+              data-testid="open-photo-mode-btn"
+              onClick={() => dispatch({ type: 'SET_PHOTO_MODE', active: true })}
+              className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500/25 to-rose-500/25 hover:from-amber-500/40 hover:to-rose-500/40 border border-amber-400/40 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+            >
+              <Aperture className="w-3.5 h-3.5" /> Open Photo Mode (P)
+            </button>
+          </div>
         )}
 
         {tab === 'io' && (

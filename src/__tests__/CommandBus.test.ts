@@ -89,4 +89,42 @@ describe('CommandBus & Snapshot Serialization', () => {
       ),
     ).toThrow(/Invalid weather preset/);
   });
+
+  it('dispatches Phase 3 mission, radio, and photo mode commands with summaries', () => {
+    const bus = new CommandBus();
+    const received: string[] = [];
+
+    bus.setHandler((cmd) => {
+      received.push(cmd.type);
+      return undefined;
+    });
+
+    const startRec = bus.dispatch({ type: 'START_MISSION', missionId: 'baywalk_sprint' });
+    expect(startRec.summary).toContain('baywalk_sprint');
+
+    const abandonRec = bus.dispatch({ type: 'ABANDON_MISSION' });
+    expect(abandonRec.summary).toMatch(/Abandon mission/i);
+
+    const radioSetRec = bus.dispatch({ type: 'SET_RADIO_STATION', stationId: 'bgc_synth' });
+    expect(radioSetRec.summary).toContain('bgc_synth');
+
+    const radioCycleRec = bus.dispatch({ type: 'CYCLE_RADIO_STATION', dir: 1 });
+    expect(radioCycleRec.summary).toMatch(/Radio next/i);
+
+    const photoEnterRec = bus.dispatch({ type: 'SET_PHOTO_MODE', active: true });
+    expect(photoEnterRec.summary).toMatch(/Photo Mode entered/i);
+
+    const shotRec = bus.dispatch({ type: 'TAKE_SCREENSHOT' });
+    expect(shotRec.summary).toMatch(/screenshot/i);
+
+    expect(received).toEqual([
+      'START_MISSION',
+      'ABANDON_MISSION',
+      'SET_RADIO_STATION',
+      'CYCLE_RADIO_STATION',
+      'SET_PHOTO_MODE',
+      'TAKE_SCREENSHOT',
+    ]);
+    expect(bus.getHistory(10)).toHaveLength(6);
+  });
 });
