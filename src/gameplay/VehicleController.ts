@@ -9,6 +9,8 @@ import {
   type VehicleRig,
 } from './VehicleFactory';
 import { VEHICLE_SPECS, type VehicleSpec } from './VehicleSpecs';
+import { applyImpactDamage, getDamageStage, type DamageStage } from './VehicleDamage';
+import { computeBuoyancyAccel, getWaveHeight, isPointInRiver } from './WaterPhysics';
 
 // Syncs live atmosphere nightFactor from Engine's parked-vehicle loop to the player-driven vehicle
 // even when PlayerController.update() is invoked with its original 6-argument signature.
@@ -66,6 +68,7 @@ interface MistParticle {
 
 // Reusable scratch math objects for zero per-frame allocations in updateFx / syncVisuals
 const _tmpQuat = new THREE.Quaternion();
+const _tmpRollQuat = new THREE.Quaternion();
 const _tmpFwd = new THREE.Vector3();
 const _tmpRight = new THREE.Vector3();
 const _tmpEmitPos = new THREE.Vector3();
@@ -113,6 +116,24 @@ export class DrivableVehicle {
   private lastNightFactor = lastObservedNightFactor;
   private lastRainIntensity = 0;
   private lastThrottle = 0;
+  private lastHandbrake = false;
+
+  // Phase 4 progressive vehicle damage & water buoyancy state
+  private integrity = 100;
+  private prevLinVel = new THREE.Vector3();
+  private prevStepPos = new THREE.Vector3();
+  private hasPrevStepState = false;
+  private impactCooldown = 0;
+  private pendingImpact: {
+    speedDeltaMs: number;
+    damageDealt: number;
+    crossedCrack: boolean;
+    crossedCritical: boolean;
+    pos: THREE.Vector3;
+  } | null = null;
+  private waterTimeSec = 0;
+  private wasInWater = false;
+  private justSplashedWater = false;
   private readonly contactShadow: THREE.Mesh;
   private readonly contactShadowBaseOpacity: number;
   private readonly rearWheels: ReadonlyArray<{ x: number; y: number; z: number }>;
@@ -227,6 +248,94 @@ export class DrivableVehicle {
     this.rig.setSirenState?.(active, phase);
   }
 
+  public getIntegrity(): number {
+    return this.integrity;
+  }
+
+  public getDamageStage(): DamageStage {
+    return getDamageStage(this.integrity);
+  }
+
+  public repair(): void {
+    this.integrity = 100;
+    this.impactCooldown = 0;
+    this.pendingImpact = null;
+    this.hasPrevStepState = false;
+    this.rig.setDamageStage?.('pristine');
+  }
+
+  public consumeImpactEvent(): {
+    speedDeltaMs: number;
+    damageDealt: number;
+    crossedCrack: boolean;
+    crossedCritical: boolean;
+    pos: THREE.Vector3;
+  } | null {
+    const evt = this.pendingImpact;
+    this.pendingImpact = null;
+    return evt;
+  }
+
+  public consumeWaterSplash(): boolean {
+    if (!this.justSplashedWater) return false;
+    this.justSplashedWater = false;
+    return true;
+  }
+
+  public applyExternalBump(speedDeltaMs: number): {
+    damageDealt: number;
+    crossedCrack: boolean;
+    crossedCritical: boolean;
+  } {
+    const res = applyImpactDamage(this.integrity, speedDeltaMs);
+    this.integrity = res.integrity;
+    if (res.damageDealt > 0) {
+      this.rig.setDamageStage?.(res.stage);
+    }
+    return {
+      damageDealt: res.damageDealt,
+      crossedCrack: res.crossedCrackThreshold,
+      crossedCritical: res.crossedCriticalThreshold,
+    };
+  }
+
+  public getRearWheelWorldPositions(): THREE.Vector3[] {
+    const pos = this.body.translation();
+    const rot = this.body.rotation();
+    _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+    const out: THREE.Vector3[] = [];
+    const groundY = Math.max(getSurfaceGroundHeight(pos.x, pos.z), 0.08);
+    for (let i = 0; i < this.rearWheels.length; i++) {
+      const w = this.rearWheels[i];
+      const visualX = this.type === 'tricycle' && i === 0 ? -0.56 : w.x;
+      _tmpLocal.set(visualX, -this.spec.wheelRadius * 0.5, w.z).applyQuaternion(_tmpQuat);
+      out.push(new THREE.Vector3(pos.x + _tmpLocal.x, groundY, pos.z + _tmpLocal.z));
+    }
+    return out;
+  }
+
+  public getHoodWorldPosition(): THREE.Vector3 {
+    const pos = this.body.translation();
+    const rot = this.body.rotation();
+    _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+    const hoodZ = this.type === 'jeepney' ? 1.95 : this.type === 'tricycle' ? 0.55 : 1.55;
+    _tmpLocal.set(0, 0.55, hoodZ).applyQuaternion(_tmpQuat);
+    return new THREE.Vector3(pos.x + _tmpLocal.x, pos.y + _tmpLocal.y, pos.z + _tmpLocal.z);
+  }
+
+  public isDrifting(): boolean {
+    if (!this.lastIsPlayerDriven) return false;
+    const speedKmh = this.getSpeedKmh();
+    if (speedKmh <= 26) return false;
+    if (this.lastHandbrake) return true;
+    const v = this.body.linvel();
+    const rot = this.body.rotation();
+    _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+    _tmpRight.set(1, 0, 0).applyQuaternion(_tmpQuat);
+    const latSpeed = Math.abs(v.x * _tmpRight.x + v.y * _tmpRight.y + v.z * _tmpRight.z);
+    return latSpeed > 4.2;
+  }
+
   /** Enable or disable dynamic shadow casting on this vehicle's active primary headlight SpotLight. */
   setHeadlightShadowsEnabled(enabled: boolean): void {
     this.headlightShadowsEnabled = enabled;
@@ -338,6 +447,7 @@ export class DrivableVehicle {
     this.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.hasPrevStepState = false;
   }
 
   stepPhysics(dt: number, input: VehicleInput, isPlayerDriven: boolean, nightFactor?: number): void {
@@ -394,6 +504,81 @@ export class DrivableVehicle {
     this.lastIsPlayerDriven = isPlayerDriven;
     this.lastNightFactor = effectiveNight;
     this.lastThrottle = isPlayerDriven ? input.throttle : 0;
+    this.lastHandbrake = isPlayerDriven && input.handbrake;
+    this.waterTimeSec += dt;
+    this.impactCooldown = Math.max(0, this.impactCooldown - dt);
+
+    // Progressive collision impact detection (ignore spawn/teleport jumps > 8m or > 80 m/s spikes)
+    const stepPos = this.body.translation();
+    const stepVel = this.body.linvel();
+    if (this.hasPrevStepState) {
+      const posJump = Math.hypot(
+        stepPos.x - this.prevStepPos.x,
+        stepPos.y - this.prevStepPos.y,
+        stepPos.z - this.prevStepPos.z,
+      );
+      if (isPlayerDriven && this.impactCooldown <= 0 && posJump < 8.0) {
+        const dv = Math.hypot(
+          stepVel.x - this.prevLinVel.x,
+          stepVel.y - this.prevLinVel.y,
+          stepVel.z - this.prevLinVel.z,
+        );
+        if (dv >= 4.5 && dv <= 80) {
+          const res = applyImpactDamage(this.integrity, dv);
+          if (res.damageDealt > 0) {
+            this.integrity = res.integrity;
+            this.rig.setDamageStage?.(res.stage);
+            this.impactCooldown = 0.28;
+            this.pendingImpact = {
+              speedDeltaMs: dv,
+              damageDealt: res.damageDealt,
+              crossedCrack: res.crossedCrackThreshold,
+              crossedCritical: res.crossedCriticalThreshold,
+              pos: new THREE.Vector3(stepPos.x, stepPos.y + 0.5, stepPos.z),
+            };
+          }
+        }
+      }
+    }
+    this.prevStepPos.set(stepPos.x, stepPos.y, stepPos.z);
+    this.prevLinVel.set(stepVel.x, stepVel.y, stepVel.z);
+    this.hasPrevStepState = true;
+
+    // Gentle water buoyancy if chassis enters Manila Bay or Pasig River (not on Sunset Pier or elevated bridge!)
+    const onPier =
+      stepPos.x >= -242 &&
+      stepPos.x <= -174 &&
+      stepPos.z >= -16 &&
+      stepPos.z <= 16 &&
+      stepPos.y >= 0.2;
+    const inBay = !onPier && stepPos.x < -176.5;
+    const inRiverLow = isPointInRiver(stepPos.x, stepPos.z) && stepPos.y < 0.9;
+    if (inBay || inRiverLow) {
+      const waveY = getWaveHeight(stepPos.x, stepPos.z, this.waterTimeSec, this.lastRainIntensity);
+      const surfaceTarget = waveY + 0.55;
+      if (stepPos.y < surfaceTarget) {
+        const submersion = Math.max(0, surfaceTarget - stepPos.y);
+        const buoyAccel = computeBuoyancyAccel(submersion, stepVel.y);
+        const nextVy = THREE.MathUtils.clamp(
+          stepVel.y + (buoyAccel - 2.45) * dt,
+          -6.0,
+          7.5,
+        );
+        const drag = Math.exp(-1.8 * dt);
+        this.body.setLinvel(
+          { x: stepVel.x * drag, y: nextVy, z: stepVel.z * drag },
+          true,
+        );
+        if (!this.wasInWater) {
+          this.justSplashedWater = true;
+        }
+        this.wasInWater = true;
+      } else {
+        this.wasInWater = false;
+      }
+    } else {
+      this.wasInWater = false;
+    }
 
     // Brake/headlight emissives + controlled GTA 5 low-beam THREE.SpotLight road pools
     const isBraking = isPlayerDriven && (input.handbrake || (input.throttle < 0 && speedMs > 0.5));
@@ -704,7 +889,15 @@ export class DrivableVehicle {
     const pos = this.body.translation();
     const rot = this.body.rotation();
     this.rig.root.position.set(pos.x, pos.y, pos.z);
-    this.rig.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+    if (this.integrity < 30) {
+      const tilt = (1 - this.integrity / 30) * 0.045;
+      _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+      _tmpRollQuat.setFromAxisAngle(_tmpFwd.set(0, 0, 1), tilt);
+      _tmpQuat.multiply(_tmpRollQuat);
+      this.rig.root.quaternion.copy(_tmpQuat);
+    } else {
+      this.rig.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+    }
 
     this.wheelSpin += (speedMs / Math.max(0.1, this.spec.wheelRadius)) * dt;
 

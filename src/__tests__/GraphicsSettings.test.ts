@@ -80,7 +80,7 @@ describe('GraphicsSettings schema, presets, persistence & CommandBus', () => {
       lensFlareEnabled: true,
       cloudShadowsEnabled: true,
       tireSprayEnabled: true,
-      renderScale: 1.25,
+      renderScale: 1.0,
     });
 
     expect(GRAPHICS_PRESETS.ultra).toEqual({
@@ -101,7 +101,7 @@ describe('GraphicsSettings schema, presets, persistence & CommandBus', () => {
       lensFlareEnabled: true,
       cloudShadowsEnabled: true,
       tireSprayEnabled: true,
-      renderScale: 1.5,
+      renderScale: 1.0,
     });
   });
 

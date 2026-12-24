@@ -13,6 +13,8 @@ export function Minimap() {
   const trafficBlips = useGameStore((s) => s.trafficBlips);
   const policeBlips = useGameStore((s) => s.policeBlips);
   const missionBlips = useGameStore((s) => s.missionBlips);
+  const boatBlips = useGameStore((s) => s.boatBlips);
+  const repairBayBlips = useGameStore((s) => s.repairBayBlips);
   const wanted = useGameStore((s) => s.wanted);
   const district = useGameStore((s) => s.district);
 
@@ -138,6 +140,48 @@ export function Minimap() {
     ctx.beginPath();
     ctx.arc(pier.x, pier.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
+
+    // Repair bay markers (emerald square with '+' cross)
+    for (const rb of repairBayBlips) {
+      const p = toLocal(rb.x, rb.z);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-playerYaw);
+      ctx.fillStyle = rb.color ?? '#10b981';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-4.5, -4.5, 9, 9);
+      ctx.strokeRect(-4.5, -4.5, 9, 9);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-2.5, 0);
+      ctx.lineTo(2.5, 0);
+      ctx.moveTo(0, -2.5);
+      ctx.lineTo(0, 2.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Boat markers (crisp cyan chevron)
+    for (const bb of boatBlips) {
+      const p = toLocal(bb.x, bb.z);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-bb.yaw);
+      ctx.fillStyle = bb.color ?? '#22d3ee';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, -5.5);
+      ctx.lineTo(4.2, 4.2);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(-4.2, 4.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // AI traffic blips
     for (const t of trafficBlips) {
@@ -274,7 +318,7 @@ export function Minimap() {
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, wanted.stars, district]);
+  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, boatBlips, repairBayBlips, wanted.stars, district]);
 
   return (
     <div className="relative pointer-events-none">

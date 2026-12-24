@@ -71,6 +71,10 @@ import { PedestrianSystem } from '@/gameplay/PedestrianSystem';
 import { DestructiblePropsSystem } from '@/gameplay/DestructiblePropsSystem';
 import { WantedSystem } from '@/gameplay/WantedSystem';
 import { MissionSystem } from '@/gameplay/MissionSystem';
+import { BoatController, DEFAULT_BOAT_SPECS } from '@/gameplay/BoatController';
+import { SurfaceFxSystem } from '@/gameplay/SurfaceFxSystem';
+import { AmbientPropsSystem } from '@/gameplay/AmbientPropsSystem';
+import { computeRepairCost, findNearbyRepairBay } from '@/gameplay/VehicleDamage';
 import { commandBus, useGameStore } from '@/state/gameStore';
 
 const FIXED_DT = 1 / 60;
@@ -110,9 +114,19 @@ export class MaynilaEngine {
   private props!: DestructiblePropsSystem;
   private wanted!: WantedSystem;
   private missions!: MissionSystem;
+  private boats!: BoatController;
+  private surfaceFx!: SurfaceFxSystem;
+  private ambientProps!: AmbientPropsSystem;
   private input!: InputManager;
   private audio = new AudioEngine();
   private vehicles: DrivableVehicle[] = [];
+  private activeBoatId: string | null = null;
+  private boatOrbitYaw = 0;
+  private readonly boatCamPos = new THREE.Vector3();
+  private readonly boatCamLook = new THREE.Vector3();
+  private skidAccum = 0;
+  private driftPuffAccum = 0;
+  private hoodSteamAccum = 0;
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpSunColor = new THREE.Color();
   private readonly prevPlayerPos = new THREE.Vector3();
@@ -249,6 +263,9 @@ export class MaynilaEngine {
     this.props = new DestructiblePropsSystem(this.scene, this.layout);
     this.wanted = new WantedSystem(this.scene, this.textures);
     this.missions = new MissionSystem(this.scene);
+    this.boats = new BoatController(this.scene, DEFAULT_BOAT_SPECS);
+    this.surfaceFx = new SurfaceFxSystem(this.scene);
+    this.ambientProps = new AmbientPropsSystem(this.scene, this.layout);
     this.ensureSceneGeometryNormals();
     this.applyEntityGraphicsSettings();
 
@@ -322,8 +339,26 @@ export class MaynilaEngine {
         },
         inVehicle: Boolean(this.player.activeVehicle),
         activeVehicleType: this.player.activeVehicle?.type ?? null,
-        speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? 0,
+        speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? (this.activeBoatId ? (this.boats.getBoatById(this.activeBoatId)?.speedKmh ?? 0) : 0),
         vehicleCount: this.vehicles.length,
+        vehicleIntegrity: this.player.activeVehicle ? Math.round(this.player.activeVehicle.getIntegrity()) : 100,
+        damageStage: this.player.activeVehicle ? this.player.activeVehicle.getDamageStage() : 'pristine',
+        inBoat: Boolean(this.activeBoatId),
+        activeBoatLabel: this.activeBoatId ? (this.boats.getBoatById(this.activeBoatId)?.label ?? null) : null,
+        nearbyBoatLabel:
+          !this.activeBoatId && !this.player.activeVehicle
+            ? (this.boats.findNearestBoat(this.player.position, 9.0)?.label ?? null)
+            : null,
+        nearRepairBay: Boolean(
+          this.player.activeVehicle &&
+            findNearbyRepairBay({ x: this.player.position.x, z: this.player.position.z }),
+        ),
+        repairCostPhp: computeRepairCost(
+          this.missions.getProgress().cashPhp,
+          this.player.activeVehicle ? this.player.activeVehicle.getIntegrity() : 100,
+        ).costPhp,
+        boatBlips: this.boats.getBlips(),
+        repairBayBlips: this.ambientProps.getRepairBayBlips(),
         district: getDistrictAt(
           this.player.position.x,
           this.player.position.z,
@@ -409,6 +444,51 @@ export class MaynilaEngine {
     this.player.enterVehicle(heroGT);
     // Snap chase camera directly behind hero Coastal GT before Frame 1 renders
     this.player.update(FIXED_DT, this.input, this.camera, this.vehicles, this.gameMode, true);
+  }
+
+  private boardBoat(boatId?: string): boolean {
+    const targetId = boatId ?? DEFAULT_BOAT_SPECS[0]?.id;
+    let snap = targetId ? this.boats.getBoatById(targetId) : null;
+    if (!snap && DEFAULT_BOAT_SPECS[0]) {
+      snap = this.boats.getBoatById(DEFAULT_BOAT_SPECS[0].id);
+    }
+    if (!snap) return false;
+
+    if (this.player.activeVehicle) {
+      this.player.exitVehicle();
+    }
+    this.activeBoatId = snap.id;
+    this.boatOrbitYaw = snap.yaw;
+    this.player.mesh.visible = false;
+    this.player.setContactShadowVisible(false);
+    this.player.position.set(snap.x, snap.y, snap.z);
+    this.player.yaw = snap.yaw;
+
+    const backX = Math.sin(snap.yaw) * 11.5;
+    const backZ = Math.cos(snap.yaw) * 11.5;
+    const lookX = Math.sin(snap.yaw) * 3.5;
+    const lookZ = Math.cos(snap.yaw) * 3.5;
+    this.boatCamPos.set(snap.x - backX, snap.y + 4.4, snap.z - backZ);
+    this.boatCamLook.set(snap.x + lookX, snap.y + 1.1, snap.z + lookZ);
+    if (!this.photoMode.active && this.gameMode === 'play') {
+      this.camera.position.copy(this.boatCamPos);
+      this.camera.lookAt(this.boatCamLook);
+    }
+    return true;
+  }
+
+  private exitActiveBoat(toast = true): void {
+    if (!this.activeBoatId) return;
+    const exitPos = this.boats.getExitPosition(this.activeBoatId);
+    this.activeBoatId = null;
+    this.player.mesh.visible = true;
+    this.player.setContactShadowVisible(this.graphics.contactShadows);
+    if (exitPos) {
+      this.player.teleport(new THREE.Vector3(exitPos.x, exitPos.y, exitPos.z));
+    }
+    if (toast) {
+      useGameStore.getState().showToast('Stepped ashore');
+    }
   }
 
   private ensureSceneGeometryNormals(): void {
@@ -1013,6 +1093,9 @@ export class MaynilaEngine {
         return;
       }
       case 'TELEPORT_PLAYER': {
+        if (this.activeBoatId) {
+          this.exitActiveBoat(false);
+        }
         const prevPos = {
           x: this.player.position.x,
           y: this.player.position.y + 1,
@@ -1259,7 +1342,58 @@ export class MaynilaEngine {
         this.pendingScreenshot = true;
         return;
       }
+      case 'BOARD_BOAT': {
+        this.audio.unlock();
+        const prevMode = this.gameMode;
+        this.gameMode = 'play';
+        this.input.setGameMode('play');
+        const ok = this.boardBoat(cmd.boatId);
+        if (!ok) {
+          this.gameMode = prevMode;
+          this.input.setGameMode(prevMode);
+          store.showToast('No boat available');
+          return;
+        }
+        const snap = this.activeBoatId ? this.boats.getBoatById(this.activeBoatId) : null;
+        store.setStudioOpen(false);
+        store.showToast(`Boarding ${snap?.label ?? 'Boat'}`);
+        this.syncUIState();
+        return;
+      }
+      case 'REPAIR_VEHICLE': {
+        this.audio.unlock();
+        let target = this.player.activeVehicle;
+        if (!target) {
+          let bestDist = Infinity;
+          for (const v of this.vehicles) {
+            const d = v.getPosition().distanceTo(this.player.position);
+            if (d < bestDist) {
+              bestDist = d;
+              target = v;
+            }
+          }
+        }
+        if (target) {
+          target.repair();
+          this.audio.playCheckpoint();
+          store.showToast('Vehicle Repaired!');
+        } else {
+          store.showToast('No vehicle to repair');
+        }
+        this.syncUIState();
+        return;
+      }
       case 'RESET_WORLD': {
+        if (this.activeBoatId) {
+          this.activeBoatId = null;
+          this.player.mesh.visible = true;
+          this.player.setContactShadowVisible(this.graphics.contactShadows);
+        }
+        this.boats.reset();
+        this.surfaceFx.clear();
+        this.skidAccum = 0;
+        this.driftPuffAccum = 0;
+        this.hoodSteamAccum = 0;
         this.wanted.clear();
         this.props.resetAll();
         while (this.vehicles.length > 0) {
@@ -1449,23 +1583,140 @@ export class MaynilaEngine {
             );
           }
         }
-        const playerResult = this.player.update(
-          FIXED_DT,
-          this.input,
-          this.camera,
-          this.vehicles,
-          this.gameMode,
-          false,
-          vehicleLightFactor,
-        );
-        if (playerResult.enteredOrExited === 'enter') {
-          this.audio.unlock();
-          useGameStore
-            .getState()
-            .showToast(`Driving ${this.player.activeVehicle?.label ?? 'Vehicle'}`);
+        let boatHandledExit = false;
+        if (this.gameMode === 'play') {
+          if (this.activeBoatId) {
+            if (this.input.consumePress('KeyE') || this.input.consumePress('KeyF')) {
+              this.exitActiveBoat(true);
+              boatHandledExit = true;
+            } else {
+              const throttle =
+                (this.input.isDown('KeyW') || this.input.isDown('ArrowUp') ? 1 : 0) -
+                (this.input.isDown('KeyS') || this.input.isDown('ArrowDown') ? 1 : 0);
+              const steer =
+                (this.input.isDown('KeyA') || this.input.isDown('ArrowLeft') ? 1 : 0) -
+                (this.input.isDown('KeyD') || this.input.isDown('ArrowRight') ? 1 : 0);
+              const mouse = this.input.consumeMouseDelta();
+              const snap = this.boats.stepActiveBoat(
+                this.activeBoatId,
+                FIXED_DT,
+                { throttle, steer },
+                this.elapsed,
+                atmo.rainIntensity,
+              );
+              if (snap) {
+                this.player.position.set(snap.x, snap.y, snap.z);
+                this.player.yaw = snap.yaw;
+                if (mouse.isLooking) {
+                  this.boatOrbitYaw -= mouse.dx * 0.0042;
+                } else {
+                  let diff = snap.yaw - this.boatOrbitYaw;
+                  while (diff > Math.PI) diff -= Math.PI * 2;
+                  while (diff < -Math.PI) diff += Math.PI * 2;
+                  this.boatOrbitYaw += diff * Math.min(1, FIXED_DT * 3.5);
+                }
+                if (!this.photoMode.active) {
+                  const targetPosX = snap.x - Math.sin(this.boatOrbitYaw) * 11.5;
+                  const targetPosZ = snap.z - Math.cos(this.boatOrbitYaw) * 11.5;
+                  const targetPosY = Math.max(snap.y + 4.4, 2.2);
+                  const targetLookX = snap.x + Math.sin(snap.yaw) * 3.5;
+                  const targetLookZ = snap.z + Math.cos(snap.yaw) * 3.5;
+                  const targetLookY = snap.y + 1.1;
+                  this.boatCamPos.lerp(
+                    this.tmpSunDir.set(targetPosX, targetPosY, targetPosZ),
+                    Math.min(1, FIXED_DT * 6.5),
+                  );
+                  this.boatCamLook.lerp(
+                    this.tmpSunDir.set(targetLookX, targetLookY, targetLookZ),
+                    Math.min(1, FIXED_DT * 9.0),
+                  );
+                  this.camera.position.copy(this.boatCamPos);
+                  this.camera.lookAt(this.boatCamLook);
+                }
+              }
+            }
+          } else if (!this.player.activeVehicle) {
+            const nearestBoat = this.boats.findNearestBoat(this.player.position, 9.0);
+            if (nearestBoat && (this.input.consumePress('KeyE') || this.input.consumePress('KeyF'))) {
+              this.audio.unlock();
+              if (this.boardBoat(nearestBoat.id)) {
+                useGameStore.getState().showToast(`Captain: ${nearestBoat.label}`);
+              }
+            }
+          }
         }
+
+        this.boats.updateIdleBoats(FIXED_DT, this.elapsed, atmo.rainIntensity, this.activeBoatId);
+
+        if (!this.activeBoatId || this.gameMode === 'studio' || boatHandledExit) {
+          const playerResult = this.player.update(
+            FIXED_DT,
+            this.input,
+            this.camera,
+            this.vehicles,
+            this.gameMode,
+            false,
+            vehicleLightFactor,
+          );
+          if (playerResult.enteredOrExited === 'enter') {
+            this.audio.unlock();
+            useGameStore
+              .getState()
+              .showToast(`Driving ${this.player.activeVehicle?.label ?? 'Vehicle'}`);
+          }
+        }
+
         this.world.step();
-        const playerSpeed = this.player.activeVehicle?.getSpeedKmh() ?? 0;
+
+        const activeVeh = this.player.activeVehicle;
+        if (activeVeh) {
+          const impact = activeVeh.consumeImpactEvent();
+          if (impact) {
+            this.surfaceFx.emitSparkBurst(impact.pos.x, impact.pos.y, impact.pos.z, 7);
+            this.audio.playCrash();
+            if (impact.crossedCrack) {
+              this.surfaceFx.emitGlassShards(impact.pos.x, impact.pos.y + 0.35, impact.pos.z, 8);
+            }
+          }
+          if (activeVeh.consumeWaterSplash()) {
+            const vp = activeVeh.getPosition();
+            this.surfaceFx.emitWaterSplash(vp.x, Math.max(-0.1, vp.y - 0.1), vp.z, 1.35);
+          }
+          if (activeVeh.isDrifting()) {
+            this.skidAccum += FIXED_DT;
+            this.driftPuffAccum += FIXED_DT;
+            if (this.skidAccum >= 0.065) {
+              this.skidAccum = 0;
+              const yaw = activeVeh.getYaw();
+              const wheels = activeVeh.getRearWheelWorldPositions();
+              for (const wp of wheels) {
+                this.surfaceFx.emitSkidMark(wp.x, wp.y, wp.z, yaw, 0.3);
+              }
+            }
+            if (this.driftPuffAccum >= 0.11) {
+              this.driftPuffAccum = 0;
+              const wheels = activeVeh.getRearWheelWorldPositions();
+              for (const wp of wheels) {
+                this.surfaceFx.emitDriftPuff(wp.x, wp.y, wp.z, 0, 0);
+              }
+            }
+          } else {
+            this.skidAccum = 0;
+            this.driftPuffAccum = 0;
+          }
+          if (activeVeh.getIntegrity() < 45) {
+            this.hoodSteamAccum += FIXED_DT;
+            if (this.hoodSteamAccum >= 0.24) {
+              this.hoodSteamAccum = 0;
+              const hp = activeVeh.getHoodWorldPosition();
+              this.surfaceFx.emitHoodSteam(hp.x, hp.y, hp.z);
+            }
+          } else {
+            this.hoodSteamAccum = 0;
+          }
+        }
+
+        const playerSpeed = activeVeh?.getSpeedKmh() ?? 0;
         const wantedState = this.wanted.getState();
         this.traffic.update(
           FIXED_DT,
@@ -1480,14 +1731,20 @@ export class MaynilaEngine {
           playerSpeed,
           atmo.rainIntensity,
           wantedState.stars > 0,
+          this.elapsed,
         );
         this.props.update(
           FIXED_DT,
           this.player.position,
           playerSpeed,
-          Boolean(this.player.activeVehicle),
+          Boolean(activeVeh),
           (kind) => {
             this.audio.playCrash();
+            if (this.player.activeVehicle) {
+              this.player.activeVehicle.applyExternalBump(6.2);
+              const vp = this.player.activeVehicle.getPosition();
+              this.surfaceFx.emitSparkBurst(vp.x, vp.y + 0.45, vp.z, 5);
+            }
             this.wanted.addHeat(kind === 'hydrant' ? 28 : 22, this.player.position);
             this.ensureSceneGeometryNormals();
           },
@@ -1556,17 +1813,20 @@ export class MaynilaEngine {
           v.setSirenActive(isActive && this.wanted.getState().stars > 0, this.elapsed);
         }
       }
+      this.surfaceFx.update(rawDt);
+      this.ambientProps.update(rawDt, this.elapsed, atmo.rainIntensity);
     }
 
+    const activeBoatSnapForAudio = this.activeBoatId ? this.boats.getBoatById(this.activeBoatId) : null;
     this.audio.update({
-      inVehicle: Boolean(this.player.activeVehicle),
+      inVehicle: Boolean(this.player.activeVehicle || this.activeBoatId),
       vehicleType: this.player.activeVehicle?.type ?? null,
-      speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? 0,
+      speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? (activeBoatSnapForAudio?.speedKmh ?? 0),
       rainIntensity: atmo.rainIntensity,
       distanceToShore: Math.max(0, this.player.position.x - this.layout.shoreX),
       wantedStars: this.wanted.getState().stars,
       nearestPoliceDist: this.wanted.getNearestUnitDistance(this.player.position),
-      drifting: Boolean(this.player.activeVehicle && this.input.isDown('Space')),
+      drifting: Boolean(this.player.activeVehicle?.isDrifting()),
     });
 
     if (this.postProcessing) {
@@ -1631,6 +1891,19 @@ export class MaynilaEngine {
       };
     });
 
+    const activeBoatSnap = this.activeBoatId ? this.boats.getBoatById(this.activeBoatId) : null;
+    const nearbyBoat =
+      !this.activeBoatId && !active ? this.boats.findNearestBoat(this.player.position, 9.0) : null;
+    const vehicleIntegrity = active ? Math.round(active.getIntegrity()) : 100;
+    const damageStage = active ? active.getDamageStage() : 'pristine';
+    const nearRepairBay = Boolean(
+      active && findNearbyRepairBay({ x: this.player.position.x, z: this.player.position.z }),
+    );
+    const repairCostInfo = computeRepairCost(
+      this.missions.getProgress().cashPhp,
+      active ? active.getIntegrity() : 100,
+    );
+
     useGameStore.getState().updateFromEngine({
       fps: this.currentFps,
       rendererBackend: this.rendererBackend,
@@ -1644,13 +1917,24 @@ export class MaynilaEngine {
         this.player.position.z,
         this.player.position.y,
       ),
-      speedKmh: active ? Math.round(active.getSpeedKmh()) : 0,
+      speedKmh: active
+        ? Math.round(active.getSpeedKmh())
+        : activeBoatSnap
+          ? Math.round(Math.abs(activeBoatSnap.speedKmh))
+          : 0,
       inVehicle: Boolean(active),
       activeVehicleId: active?.id ?? null,
       activeVehicleType: active?.type ?? null,
       activeVehicleLabel: active?.label ?? null,
       nearbyVehicleLabel: this.player.nearbyVehicle?.label ?? null,
       isVehicleFlipped: active?.isFlipped() ?? false,
+      vehicleIntegrity,
+      damageStage,
+      inBoat: Boolean(activeBoatSnap),
+      activeBoatLabel: activeBoatSnap?.label ?? null,
+      nearbyBoatLabel: nearbyBoat?.label ?? null,
+      nearRepairBay,
+      repairCostPhp: repairCostInfo.costPhp,
       cameraPreset: this.player.cameraPreset,
       wearingSunglasses: this.player.wearingSunglasses,
       playerPos: {
@@ -1663,6 +1947,8 @@ export class MaynilaEngine {
       trafficBlips: this.traffic.getBlips(),
       policeBlips: this.wanted.getPoliceBlips(),
       missionBlips: this.missions.getBlips(),
+      boatBlips: this.boats.getBlips(),
+      repairBayBlips: this.ambientProps.getRepairBayBlips(),
       mission: this.missions.getState(),
       missionSummaries: this.missions.getSummaries(),
       progress: this.missions.getProgress(),
@@ -1759,6 +2045,9 @@ export class MaynilaEngine {
     this.input?.dispose();
     this.player?.dispose();
     this.audio.dispose();
+    this.ambientProps?.dispose();
+    this.surfaceFx?.dispose();
+    this.boats?.dispose();
     this.missions?.dispose();
     this.wanted?.dispose();
     this.props?.dispose();

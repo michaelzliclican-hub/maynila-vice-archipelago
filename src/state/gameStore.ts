@@ -47,6 +47,13 @@ export interface GameUIState {
   activeVehicleLabel: string | null;
   nearbyVehicleLabel: string | null;
   isVehicleFlipped: boolean;
+  vehicleIntegrity: number;
+  damageStage: 'pristine' | 'scratched' | 'cracked' | 'critical';
+  inBoat: boolean;
+  activeBoatLabel: string | null;
+  nearbyBoatLabel: string | null;
+  nearRepairBay: boolean;
+  repairCostPhp: number;
   cameraPreset: CameraPreset;
   wearingSunglasses: boolean;
   muted: boolean;
@@ -56,6 +63,8 @@ export interface GameUIState {
   vehicleBlips: MinimapBlip[];
   policeBlips: MinimapBlip[];
   missionBlips: MinimapBlip[];
+  boatBlips: MinimapBlip[];
+  repairBayBlips: MinimapBlip[];
   mission: MissionState;
   missionSummaries: MissionSummary[];
   progress: ProgressState;
@@ -101,6 +110,13 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   activeVehicleLabel: null,
   nearbyVehicleLabel: null,
   isVehicleFlipped: false,
+  vehicleIntegrity: 100,
+  damageStage: 'pristine',
+  inBoat: false,
+  activeBoatLabel: null,
+  nearbyBoatLabel: null,
+  nearRepairBay: false,
+  repairCostPhp: 500,
   cameraPreset: 'chase',
   wearingSunglasses: true,
   muted: false,
@@ -110,6 +126,8 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   vehicleBlips: [],
   policeBlips: [],
   missionBlips: [],
+  boatBlips: [],
+  repairBayBlips: [],
   mission: {
     status: 'idle',
     activeMissionId: null,

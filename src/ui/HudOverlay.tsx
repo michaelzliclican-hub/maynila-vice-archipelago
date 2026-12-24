@@ -43,6 +43,13 @@ export function HudOverlay() {
   const activeVehicleLabel = useGameStore((s) => s.activeVehicleLabel);
   const nearbyVehicleLabel = useGameStore((s) => s.nearbyVehicleLabel);
   const isVehicleFlipped = useGameStore((s) => s.isVehicleFlipped);
+  const vehicleIntegrity = useGameStore((s) => s.vehicleIntegrity);
+  const damageStage = useGameStore((s) => s.damageStage);
+  const inBoat = useGameStore((s) => s.inBoat);
+  const activeBoatLabel = useGameStore((s) => s.activeBoatLabel);
+  const nearbyBoatLabel = useGameStore((s) => s.nearbyBoatLabel);
+  const nearRepairBay = useGameStore((s) => s.nearRepairBay);
+  const repairCostPhp = useGameStore((s) => s.repairCostPhp);
   const cameraPreset = useGameStore((s) => s.cameraPreset);
   const muted = useGameStore((s) => s.muted);
   const toastMessage = useGameStore((s) => s.toastMessage);
@@ -344,13 +351,30 @@ export function HudOverlay() {
 
       {/* Contextual Center-Bottom Prompt */}
       <div className="flex flex-col items-center gap-2 pointer-events-none">
-        {!inVehicle && nearbyVehicleLabel && gameMode === 'play' && (
+        {!inVehicle && !inBoat && nearbyVehicleLabel && gameMode === 'play' && (
           <div className="hud-glass rounded-full px-5 py-2 border border-amber-300/50 text-xs font-bold tracking-wide text-white shadow-2xl">
             Press <span className="px-1.5 py-0.5 mx-1 rounded bg-amber-400 text-slate-950 font-black">E</span> to drive{' '}
             <span className="text-amber-300">{nearbyVehicleLabel}</span>
           </div>
         )}
-        {inVehicle && isVehicleFlipped && (
+        {!inVehicle && !inBoat && nearbyBoatLabel && gameMode === 'play' && (
+          <div className="hud-glass rounded-full px-5 py-2 border border-cyan-300/55 text-xs font-bold tracking-wide text-white shadow-2xl">
+            Press <span className="px-1.5 py-0.5 mx-1 rounded bg-cyan-400 text-slate-950 font-black">E</span> to board{' '}
+            <span className="text-cyan-300">{nearbyBoatLabel}</span>
+          </div>
+        )}
+        {inVehicle && !inBoat && nearRepairBay && vehicleIntegrity < 99 && (
+          <button
+            type="button"
+            data-testid="repair-prompt-btn"
+            onClick={() => dispatch({ type: 'REPAIR_VEHICLE' })}
+            className="pointer-events-auto hud-glass rounded-full px-5 py-2 border border-emerald-400/60 hover:bg-emerald-500/20 text-xs font-bold tracking-wide text-white shadow-2xl cursor-pointer transition"
+          >
+            Press <span className="px-1.5 py-0.5 mx-1 rounded bg-emerald-400 text-slate-950 font-black">F</span> or Click to Repair{' '}
+            <span className="text-emerald-300">(₱{repairCostPhp.toLocaleString()} / Free if broke)</span>
+          </button>
+        )}
+        {inVehicle && !inBoat && isVehicleFlipped && (
           <div className="hud-glass rounded-full px-5 py-2 border border-rose-400/60 text-xs font-bold text-rose-200 shadow-2xl">
             Press <span className="px-1.5 py-0.5 mx-1 rounded bg-rose-400 text-slate-950 font-black">R</span> to recover vehicle
           </div>
@@ -406,7 +430,34 @@ export function HudOverlay() {
             )}
           </button>
 
-          {inVehicle ? (
+          {inBoat ? (
+            <div className="hud-glass rounded-2xl px-5 py-3 min-w-[180px] text-right border border-cyan-400/40">
+              <div className="text-[10px] font-black tracking-[0.18em] text-cyan-300 uppercase">
+                {activeBoatLabel ?? 'Marine Vessel'}
+              </div>
+              <div className="flex items-baseline justify-end gap-1.5 mt-0.5">
+                <span
+                  data-testid="speedometer-value"
+                  className="text-4xl font-black tabular-nums leading-none text-white"
+                >
+                  {Math.round(speedKmh / 1.852)}
+                </span>
+                <span className="text-xs font-bold text-cyan-200/80 uppercase">KN</span>
+              </div>
+              <div className="text-[10px] font-mono text-white/55 tabular-nums mt-0.5">
+                {speedKmh} KM/H
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-white/15 mt-2 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 via-teal-400 to-sky-300 transition-all duration-100"
+                  style={{ width: `${Math.min(100, (speedKmh / 85) * 100)}%` }}
+                />
+              </div>
+              <div className="text-[10px] text-white/55 mt-1.5 font-medium">
+                E Exit Boat • W/S Throttle
+              </div>
+            </div>
+          ) : inVehicle ? (
             <div className="hud-glass rounded-2xl px-5 py-3 min-w-[180px] text-right border border-white/20">
               <div className="text-[10px] font-black tracking-[0.18em] text-amber-300 uppercase">
                 {activeVehicleLabel}
@@ -426,6 +477,40 @@ export function HudOverlay() {
                   style={{ width: `${Math.min(100, (speedKmh / 145) * 100)}%` }}
                 />
               </div>
+              {(() => {
+                const clampedInt = Math.max(0, Math.min(100, Math.round(vehicleIntegrity)));
+                const barColor =
+                  clampedInt >= 60
+                    ? 'bg-emerald-400'
+                    : clampedInt >= 30
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500';
+                const textColor =
+                  clampedInt >= 60
+                    ? 'text-emerald-300'
+                    : clampedInt >= 30
+                      ? 'text-amber-300'
+                      : 'text-rose-300';
+                return (
+                  <div className="mt-2 space-y-1">
+                    <div className="flex items-center justify-between text-[9px] font-black tracking-wider uppercase">
+                      <span className="text-white/50">
+                        {damageStage !== 'pristine' ? damageStage : 'CHASSIS'}
+                      </span>
+                      <span className={`font-mono tabular-nums ${textColor}`}>
+                        INT {clampedInt}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
+                      <div
+                        data-testid="integrity-bar"
+                        className={`h-full transition-all duration-150 ${barColor}`}
+                        style={{ width: `${clampedInt}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="text-[10px] text-white/55 mt-1.5 font-medium">
                 E Exit • Space Drift • H Horn
               </div>

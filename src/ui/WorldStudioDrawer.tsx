@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Anchor,
   Aperture,
   Car,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Wrench,
   X,
   Eye,
 } from 'lucide-react';
@@ -103,6 +105,8 @@ export function WorldStudioDrawer() {
   const graphics = useGameStore((s) => s.graphics);
   const wanted = useGameStore((s) => s.wanted);
   const propsBroken = useGameStore((s) => s.propsBroken);
+  const vehicleIntegrity = useGameStore((s) => s.vehicleIntegrity);
+  const repairCostPhp = useGameStore((s) => s.repairCostPhp);
   const mission = useGameStore((s) => s.mission);
   const missionSummaries = useGameStore((s) => s.missionSummaries);
   const progress = useGameStore((s) => s.progress);
@@ -194,7 +198,7 @@ export function WorldStudioDrawer() {
   return (
     <aside
       style={{ colorScheme: 'dark' }}
-      className="fixed top-16 right-4 bottom-36 z-30 w-[312px] hud-glass rounded-2xl border border-white/20 flex flex-col overflow-hidden pointer-events-auto shadow-2xl"
+      className="fixed top-16 right-4 bottom-44 z-30 w-[312px] hud-glass rounded-2xl border border-white/20 flex flex-col overflow-hidden pointer-events-auto shadow-2xl"
     >
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
@@ -890,6 +894,50 @@ export function WorldStudioDrawer() {
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Repair &amp; Marine
+              </div>
+              <button
+                type="button"
+                data-testid="studio-repair-btn"
+                onClick={() => dispatch({ type: 'REPAIR_VEHICLE' })}
+                className="w-full px-3 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/30 border border-emerald-400/40 text-left flex items-center justify-between gap-2 cursor-pointer transition"
+              >
+                <span className="flex items-center gap-2 font-bold text-[11px] text-emerald-200">
+                  <Wrench className="w-3.5 h-3.5 shrink-0" />
+                  Repair Active Vehicle
+                </span>
+                <span className="font-mono text-[10px] font-bold text-emerald-300 tabular-nums shrink-0">
+                  {Math.round(vehicleIntegrity)}% • ₱{repairCostPhp.toLocaleString()}
+                </span>
+              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="studio-boat-bangka-btn"
+                  onClick={() => dispatch({ type: 'BOARD_BOAT', boatId: 'boat-bangka-pier' })}
+                  className="px-2.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/28 border border-cyan-400/35 text-left flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Anchor className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <span className="font-bold text-[10px] text-cyan-100 leading-tight">
+                    Sunset Pier Bangka
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="studio-boat-speed-btn"
+                  onClick={() => dispatch({ type: 'BOARD_BOAT', boatId: 'boat-cove-speed' })}
+                  className="px-2.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/28 border border-sky-400/35 text-left flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Anchor className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <span className="font-bold text-[10px] text-sky-100 leading-tight">
+                    Cove Speedboat
+                  </span>
+                </button>
               </div>
             </div>
           </>

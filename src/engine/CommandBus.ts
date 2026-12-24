@@ -86,6 +86,10 @@ function formatSummary(cmd: EngineCommand): string {
     }
     case 'TAKE_SCREENSHOT':
       return 'Capture PNG screenshot';
+    case 'REPAIR_VEHICLE':
+      return 'Repair active vehicle';
+    case 'BOARD_BOAT':
+      return cmd.boatId ? `Board boat → ${cmd.boatId}` : 'Board nearest boat';
   }
 }
 

@@ -108,7 +108,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsSettings> = {
     lensFlareEnabled: true,
     cloudShadowsEnabled: true,
     tireSprayEnabled: true,
-    renderScale: 1.25,
+    renderScale: 1.0,
   },
   ultra: {
     preset: 'ultra',
@@ -128,7 +128,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsSettings> = {
     lensFlareEnabled: true,
     cloudShadowsEnabled: true,
     tireSprayEnabled: true,
-    renderScale: 1.5,
+    renderScale: 1.0,
   },
 };
 
@@ -294,7 +294,16 @@ export type MinimapBlip = {
   x: number;
   z: number;
   yaw: number;
-  kind: 'vehicle' | 'traffic' | 'landmark' | 'police' | 'heli' | 'checkpoint' | 'mission_start';
+  kind:
+    | 'vehicle'
+    | 'traffic'
+    | 'landmark'
+    | 'police'
+    | 'heli'
+    | 'checkpoint'
+    | 'mission_start'
+    | 'boat'
+    | 'repair';
   vehicleType?: VehicleType;
   color?: string;
   label?: string;
@@ -511,6 +520,13 @@ export type EngineCommand =
     }
   | {
       type: 'TAKE_SCREENSHOT';
+    }
+  | {
+      type: 'REPAIR_VEHICLE';
+    }
+  | {
+      type: 'BOARD_BOAT';
+      boatId?: string;
     };
 
 export interface CommandRecord {

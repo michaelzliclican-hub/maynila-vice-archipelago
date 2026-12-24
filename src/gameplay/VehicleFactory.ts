@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { VehicleType } from '@/engine/types';
 import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
+import { createCrackedGlassTexture, type DamageStage } from '@/gameplay/VehicleDamage';
 import { SPORTS_CAR_PALETTES, TRICYCLE_PALETTES, VEHICLE_SPECS } from './VehicleSpecs';
 
 export interface VehicleRigOptions {
@@ -17,6 +18,7 @@ export interface VehicleRig {
   headlightSpots?: THREE.SpotLight[];
   setHeadlightBeam?: (intensity: number, active: boolean, singleBeamOnly?: boolean) => void;
   setSirenState?: (active: boolean, phase: number) => void;
+  setDamageStage?: (stage: DamageStage) => void;
   dispose: () => void;
 }
 
@@ -53,6 +55,14 @@ interface SharedVehicleTextures {
 }
 
 let cachedTextures: SharedVehicleTextures | null = null;
+let cachedCrackedGlassTex: THREE.CanvasTexture | null | undefined;
+
+function getSharedCrackedGlassTexture(): THREE.CanvasTexture | null {
+  if (cachedCrackedGlassTex === undefined) {
+    cachedCrackedGlassTex = createCrackedGlassTexture();
+  }
+  return cachedCrackedGlassTex;
+}
 
 function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
   if (typeof document === 'undefined') return null;
@@ -1122,6 +1132,7 @@ export function createVehicleRig(
   let headlightSpots: THREE.SpotLight[] | undefined;
   let setHeadlightBeam: ((intensity: number, active: boolean, singleBeamOnly?: boolean) => void) | undefined;
   let setSirenState: ((active: boolean, phase: number) => void) | undefined;
+  let setDamageStage: ((stage: DamageStage) => void) | undefined;
 
   if (type === 'jeepney') {
     const liveryTex =
@@ -1449,6 +1460,55 @@ export function createVehicleRig(
     windshield.position.set(0, 1.2, 1.16);
     windshield.rotation.x = -0.16;
     root.add(windshield);
+
+    const crackTex = getSharedCrackedGlassTexture();
+    const crackMat = new THREE.MeshBasicMaterial({
+      color: '#e8f7ff',
+      map: crackTex ?? undefined,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const crackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.76, 0.58), crackMat);
+    crackMesh.position.set(0, 1.206, 1.198);
+    crackMesh.rotation.x = -0.16;
+    crackMesh.visible = false;
+    crackMesh.renderOrder = 3;
+    root.add(crackMesh);
+
+    const baseSolidColor = solidMat.color.clone();
+    const baseSolidRough = solidMat.roughness;
+    const baseSideRough = bodySideMat.roughness;
+    setDamageStage = (stage: DamageStage) => {
+      if (stage === 'pristine') {
+        crackMesh.visible = false;
+        crackMat.opacity = 0;
+        solidMat.color.copy(baseSolidColor);
+        solidMat.roughness = baseSolidRough;
+        bodySideMat.roughness = baseSideRough;
+      } else if (stage === 'scratched') {
+        crackMesh.visible = false;
+        crackMat.opacity = 0;
+        solidMat.color.copy(baseSolidColor).multiplyScalar(0.95);
+        solidMat.roughness = Math.min(0.6, baseSolidRough + 0.08);
+        bodySideMat.roughness = Math.min(0.6, baseSideRough + 0.07);
+      } else if (stage === 'cracked') {
+        crackMesh.visible = true;
+        crackMat.opacity = 0.62;
+        solidMat.color.copy(baseSolidColor).multiplyScalar(0.86);
+        solidMat.roughness = Math.min(0.75, baseSolidRough + 0.18);
+        bodySideMat.roughness = Math.min(0.75, baseSideRough + 0.16);
+      } else {
+        crackMesh.visible = true;
+        crackMat.opacity = 0.9;
+        solidMat.color.copy(baseSolidColor).multiplyScalar(0.72);
+        solidMat.roughness = Math.min(0.88, baseSolidRough + 0.3);
+        bodySideMat.roughness = Math.min(0.88, baseSideRough + 0.28);
+      }
+    };
 
     const wsDivider = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.66, 0.08), darkTrimMat);
     wsDivider.position.set(0, 1.2, 1.16);
@@ -2168,6 +2228,57 @@ export function createVehicleRig(
     windshield.rotation.x = 0.54;
     root.add(windshield);
 
+    const crackTex = getSharedCrackedGlassTexture();
+    const crackGeo = new THREE.PlaneGeometry(1.22, 0.82);
+    crackGeo.rotateX(-Math.PI * 0.5);
+    const crackMat = new THREE.MeshBasicMaterial({
+      color: '#e8f7ff',
+      map: crackTex ?? undefined,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const crackMesh = new THREE.Mesh(crackGeo, crackMat);
+    crackMesh.position.set(0, 0.625 + Math.cos(0.54) * 0.022, 0.51 + Math.sin(0.54) * 0.022);
+    crackMesh.rotation.x = 0.54;
+    crackMesh.visible = false;
+    crackMesh.renderOrder = 3;
+    root.add(crackMesh);
+
+    const basePaintColor = paintMat.color.clone();
+    const basePaintRough = paintMat.roughness;
+    const baseClearcoatRough = paintMat.clearcoatRoughness;
+    setDamageStage = (stage: DamageStage) => {
+      if (stage === 'pristine') {
+        crackMesh.visible = false;
+        crackMat.opacity = 0;
+        paintMat.color.copy(basePaintColor);
+        paintMat.roughness = basePaintRough;
+        paintMat.clearcoatRoughness = baseClearcoatRough;
+      } else if (stage === 'scratched') {
+        crackMesh.visible = false;
+        crackMat.opacity = 0;
+        paintMat.color.copy(basePaintColor).multiplyScalar(0.95);
+        paintMat.roughness = Math.min(0.6, basePaintRough + 0.09);
+        paintMat.clearcoatRoughness = Math.min(0.35, baseClearcoatRough + 0.06);
+      } else if (stage === 'cracked') {
+        crackMesh.visible = true;
+        crackMat.opacity = 0.64;
+        paintMat.color.copy(basePaintColor).multiplyScalar(0.86);
+        paintMat.roughness = Math.min(0.72, basePaintRough + 0.2);
+        paintMat.clearcoatRoughness = Math.min(0.5, baseClearcoatRough + 0.14);
+      } else {
+        crackMesh.visible = true;
+        crackMat.opacity = 0.92;
+        paintMat.color.copy(basePaintColor).multiplyScalar(0.72);
+        paintMat.roughness = Math.min(0.85, basePaintRough + 0.34);
+        paintMat.clearcoatRoughness = Math.min(0.7, baseClearcoatRough + 0.26);
+      }
+    };
+
     const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.032, 1.1), coupeGlassMat);
     rearGlass.position.set(0, 0.635, -1.41);
     rearGlass.rotation.x = -0.39;
@@ -2427,6 +2538,7 @@ export function createVehicleRig(
     headlightSpots,
     setHeadlightBeam,
     setSirenState,
+    setDamageStage,
     dispose: () => {
       const geos = new Set<THREE.BufferGeometry>();
       const mats = new Set<THREE.Material>();
