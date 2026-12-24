@@ -14,10 +14,33 @@ const NS_AVENUES: ReadonlyArray<{ x: number; halfWidth: number }> = [
 
 const EW_STREETS: ReadonlyArray<number> = [-210, -110, -10, 90, 190];
 
+// Exact CityBuilder.ts concrete block sidewalk slabs: BoxGeometry(sw, 0.14, sd) centered at y = 0.072 -> top = 0.142
+const SIDEWALK_TOP_Y = 0.142;
+const SIDEWALK_CURB_TOP_Y = 0.16;
+const SIDEWALK_X_SPANS: ReadonlyArray<readonly [number, number]> = [
+  [-119.45, -38.55],
+  [-21.45, 61.45],
+  [78.55, 161.45],
+];
+const SIDEWALK_Z_SPANS: ReadonlyArray<readonly [number, number]> = [
+  [-201.45, -118.55],
+  [-101.45, -18.55],
+  [-1.45, 81.45],
+  [98.55, 181.45],
+];
+
 const ORBIT_PITCH_MIN = -0.68;
 const ORBIT_PITCH_MAX = 1.15;
 const STUDIO_PITCH_LIMIT = 1.35;
 const CAMERA_GROUND_CLEARANCE = 0.55;
+const DEFAULT_ONFOOT_DIST = 4.0;
+const DEFAULT_ONFOOT_PITCH = 0.13;
+const ONFOOT_SHOULDER_OFFSET = 0.45;
+const ONFOOT_CAM_HEIGHT = 1.42;
+const ONFOOT_LOOK_HEIGHT = 1.34;
+const EXIT_SIDE_EXTRA_CLEARANCE = 0.15;
+const EXIT_PLAYER_OUTWARD_YAW = 0.16;
+const EXIT_CAMERA_THREE_QUARTER_YAW = 0.28;
 
 export class PlayerController {
   public readonly mesh: THREE.Group;
@@ -31,14 +54,15 @@ export class PlayerController {
 
   // Camera rig state (GTA 5 low-slung chase & heroic over-the-shoulder distance)
   private orbitYaw = 0;
-  private orbitPitch = 0.16;
-  private orbitDist = 4.6;
+  private orbitPitch = DEFAULT_ONFOOT_PITCH;
+  private orbitDist = DEFAULT_ONFOOT_DIST;
   private readonly camCurrentPos = new THREE.Vector3();
   private readonly camCurrentLook = new THREE.Vector3();
   private snapCameraNextFrame = false;
   private verticalVel = 0;
   private isGrounded = true;
   private currentSpeed = 0;
+  private smoothTurnRate = 0;
   private moveDir = new THREE.Vector3(0, 0, 1);
   private readonly scene: THREE.Scene;
   private readonly contactShadow: THREE.Mesh;
@@ -62,32 +86,65 @@ export class PlayerController {
     // Elevated Metro Skyway deck (x = 170, z = -195..135, deckY = 9.2) + south/north ramps
     if (Math.abs(x - 170) <= 7.5) {
       if (z >= -195 && z <= 135) return 9.2;
-      if (z > 135 && z <= 197) return 9.2 * (1 - (z - 135) / 62);
-      if (z < -195 && z >= -257) return 9.2 * (1 - (-195 - z) / 62);
+      if (z > 135 && z <= 197) return Math.max(0, 9.2 * (1 - (z - 135) / 62));
+      if (z < -195 && z >= -257) return Math.max(0, 9.2 * (1 - (-195 - z) / 62));
     }
     // Sunset Pier top sits at exact y = 0.40 (box height 0.8 centered at y = 0)
     if (x <= -174 && x >= -242 && z >= -16 && z <= 16) return 0.40;
     // Roxas Baywalk stone promenade top sits at exact y = 0.345 (box height 0.35 centered at y = 0.17)
     if (x >= -175 && x <= -140 && z >= -245 && z <= 235) return 0.345;
-    // Poblacion Heritage Fountain circular stone apron top sits at exact y = 0.20 (radius 12.5 around (10, 40))
-    if (Math.hypot(x - 10, z - 40) <= 12.5) return 0.20;
+    // Poblacion Heritage Fountain circular stone apron top sits at exact y = 0.20
+    // (CylinderGeometry top r=9.4, bottom r=9.7 around (10, 40); midpoint 9.55 prevents floating on cobbles)
+    if (Math.hypot(x - 10, z - 40) <= 9.55) return 0.20;
     // Poblacion Market Plaza cobblestone slab top sits at exact y = 0.14 (x in [-22, 62], z in [-2, 82])
     if (x >= -22 && x <= 62 && z >= -2 && z <= 82) return 0.14;
-    // North Harbor quay road (z in [-343, -327])
-    if (z >= -343 && z <= -327 && x >= -140 && x <= 186) return 0.09;
-    // E-W asphalt streets top sits at y = 0.09 (height 0.08 centered at y = 0.05)
-    if (x >= -140 && x <= 186) {
+    // Raised CBD & Old Town concrete city-block sidewalk slabs (CityBuilder.ts top y = 0.142)
+    for (const [minZ, maxZ] of SIDEWALK_Z_SPANS) {
+      if (z >= minZ && z <= maxZ) {
+        for (const [minX, maxX] of SIDEWALK_X_SPANS) {
+          if (x >= minX && x <= maxX) return SIDEWALK_TOP_Y;
+        }
+        break;
+      }
+    }
+    // Outer perimeter sidewalk shoulders (East Ring Road, North Skyline, South Heritage Blvd)
+    if (x >= 178.55 && x <= 196 && z >= -218 && z <= 198) return SIDEWALK_TOP_Y;
+    if (x >= -119.45 && x <= 178) {
+      if (z >= -234 && z <= -218.55) return SIDEWALK_TOP_Y;
+      if (z >= 198.55 && z <= 214) return SIDEWALK_TOP_Y;
+    }
+    // North Harbor quay road (x in [-140, 180], z in [-343, -327], top y = 0.09)
+    if (z >= -343 && z <= -327 && x >= -140 && x <= 180) return 0.09;
+    // E-W asphalt streets top sits at y = 0.09 (height 0.08 centered at y = 0.05, x in [-140, 180])
+    if (x >= -140 && x <= 180) {
       for (const sz of EW_STREETS) {
         if (Math.abs(z - sz) <= 8) return 0.09;
       }
     }
-    // N-S asphalt avenues top sits at y = 0.08 (height 0.08 centered at y = 0.04)
-    if (z >= -340 && z <= 200) {
+    // N-S asphalt avenues top sits at y = 0.08 (height 0.08 centered at y = 0.04, z in [-220, 200])
+    if (z >= -220 && z <= 200) {
       for (const ave of NS_AVENUES) {
         if (Math.abs(x - ave.x) <= ave.halfWidth) return 0.08;
       }
     }
-    // Landmass ground slab top sits at exact y = 0.00
+    // Pasig bridges extending Ayala (x = -30) & Intramuros (x = 70) northward (z in [-338, -206], top y = 0.08)
+    if (z >= -338 && z <= -206 && (Math.abs(x + 30) <= 8 || Math.abs(x - 70) <= 8)) {
+      return 0.08;
+    }
+    // Roadside raised concrete curb strips (width 0.65 centered at halfW + 0.3, top y = 0.16)
+    if (x >= -140 && x <= 180) {
+      for (const sz of EW_STREETS) {
+        const dz = Math.abs(z - sz);
+        if (dz > 8 && dz <= 8.625) return SIDEWALK_CURB_TOP_Y;
+      }
+    }
+    if (z >= -220 && z <= 200) {
+      for (const ave of NS_AVENUES) {
+        const dx = Math.abs(x - ave.x);
+        if (dx > ave.halfWidth && dx <= ave.halfWidth + 0.625) return SIDEWALK_CURB_TOP_Y;
+      }
+    }
+    // Tropical Cove sand / landmass ground slab top sits at exact y = 0.00 (matches Rapier collider)
     return 0.0;
   }
 
@@ -111,12 +168,22 @@ export class PlayerController {
     scene.add(this.contactShadow);
     this.syncContactShadow(this.position.y);
 
-    this.camCurrentPos.set(
-      this.position.x - Math.sin(this.orbitYaw) * this.orbitDist,
-      this.position.y + 2.15,
-      this.position.z - Math.cos(this.orbitYaw) * this.orbitDist,
+    const rightX = -Math.cos(this.orbitYaw) * ONFOOT_SHOULDER_OFFSET;
+    const rightZ = Math.sin(this.orbitYaw) * ONFOOT_SHOULDER_OFFSET;
+    const cosPitch = Math.cos(this.orbitPitch);
+    const sinPitch = Math.sin(this.orbitPitch);
+    const initCamX = this.position.x - Math.sin(this.orbitYaw) * cosPitch * this.orbitDist + rightX;
+    const initCamZ = this.position.z - Math.cos(this.orbitYaw) * cosPitch * this.orbitDist + rightZ;
+    const initCamY = Math.max(
+      this.getGroundHeight(initCamX, initCamZ) + CAMERA_GROUND_CLEARANCE,
+      this.position.y + ONFOOT_CAM_HEIGHT + sinPitch * this.orbitDist,
     );
-    this.camCurrentLook.set(this.position.x, this.position.y + 1.42, this.position.z);
+    this.camCurrentPos.set(initCamX, initCamY, initCamZ);
+    this.camCurrentLook.set(
+      this.position.x + rightX,
+      this.position.y + ONFOOT_LOOK_HEIGHT,
+      this.position.z + rightZ,
+    );
   }
 
   /** Toggle visibility of the on-foot protagonist's ground contact AO oval. */
@@ -219,6 +286,7 @@ export class PlayerController {
     this.verticalVel = 0;
     this.isGrounded = true;
     this.currentSpeed = 0;
+    this.smoothTurnRate = 0;
     if (yaw !== undefined) {
       this.yaw = yaw;
       this.orbitYaw = yaw;
@@ -237,6 +305,7 @@ export class PlayerController {
     this.mesh.visible = false;
     this.contactShadow.visible = false;
     this.currentSpeed = 0;
+    this.smoothTurnRate = 0;
     const vPos = vehicle.getPosition();
     const vYaw = vehicle.getYaw();
     this.position.set(vPos.x, vPos.y, vPos.z);
@@ -252,25 +321,30 @@ export class PlayerController {
     const prev = this.activeVehicle;
     if (!prev) return null;
     prev.notifyDrivenState(false);
-    const exitOffset = new THREE.Vector3(prev.spec.exitOffsetX, 0.2, 0).applyQuaternion(
-      prev.getQuaternion(),
-    );
+    const exitSide = Math.sign(prev.spec.exitOffsetX) || -1;
+    this.tmpVecA
+      .set(prev.spec.exitOffsetX + exitSide * EXIT_SIDE_EXTRA_CLEARANCE, 0.2, 0)
+      .applyQuaternion(prev.getQuaternion());
     const vPos = prev.getPosition();
-    const ex = vPos.x + exitOffset.x;
-    const ez = vPos.z + exitOffset.z;
+    const vYaw = prev.getYaw();
+    const ex = vPos.x + this.tmpVecA.x;
+    const ez = vPos.z + this.tmpVecA.z;
     this.position.set(ex, this.getGroundHeight(ex, ez), ez);
     this.verticalVel = 0;
     this.isGrounded = true;
     this.currentSpeed = 0;
-    this.yaw = prev.getYaw();
-    this.orbitYaw = this.yaw;
-    this.orbitPitch = 0.16;
+    this.smoothTurnRate = 0;
+    // Angle protagonist slightly outward & orbit camera to an open 3/4 view clear of the door
+    this.yaw = vYaw + exitSide * EXIT_PLAYER_OUTWARD_YAW;
+    this.orbitYaw = vYaw - exitSide * EXIT_CAMERA_THREE_QUARTER_YAW;
+    this.orbitPitch = DEFAULT_ONFOOT_PITCH;
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
     this.mesh.visible = true;
     this.activeVehicle = null;
     this.syncContactShadow(this.position.y);
-    this.snapCameraNextFrame = true;
+    // Smoothly glide from vehicle chase/hood camera into heroic on-foot 3/4 framing (no abrupt snap)
+    this.snapCameraNextFrame = false;
     return prev;
   }
 
@@ -401,6 +475,7 @@ export class PlayerController {
     }
 
     // On-Foot 3rd-Person Movement (smooth acceleration, turn-banking & landing spring)
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
     const moveFwd =
       (input.isDown('KeyW') || input.isDown('ArrowUp') ? 1 : 0) -
       (input.isDown('KeyS') || input.isDown('ArrowDown') ? 1 : 0);
@@ -409,17 +484,19 @@ export class PlayerController {
       (input.isDown('KeyA') || input.isDown('ArrowLeft') ? 1 : 0);
 
     const moving = !simPaused && (moveFwd !== 0 || moveRight !== 0);
-    const sprint = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
-    const targetSpeed = moving ? (sprint ? 10.5 : 5.8) : 0;
+    const sprintHeld = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
+    const isSprinting = moving && sprintHeld;
+    const targetSpeed = moving ? (isSprinting ? 10.5 : 5.8) : 0;
 
-    // Responsive smooth acceleration & crisp deceleration
-    const accelRate = moving ? (sprint ? 11.5 : 13.5) : 16.0;
-    this.currentSpeed = THREE.MathUtils.lerp(this.currentSpeed, targetSpeed, Math.min(1, dt * accelRate));
+    // Frame-rate independent smooth acceleration & crisp deceleration
+    const accelRate = moving ? (isSprinting ? 11.5 : 13.5) : 16.0;
+    const speedAlpha = 1 - Math.exp(-accelRate * safeDt);
+    this.currentSpeed = THREE.MathUtils.lerp(this.currentSpeed, targetSpeed, speedAlpha);
     if (!moving && this.currentSpeed < 0.08) {
       this.currentSpeed = 0;
     }
 
-    let turnRate = 0;
+    let rawTurnRate = 0;
     if (moving) {
       const camFwd = this.tmpVecA.set(Math.sin(this.orbitYaw), 0, Math.cos(this.orbitYaw));
       const camRight = this.tmpVecB.set(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
@@ -429,9 +506,15 @@ export class PlayerController {
       let diff = targetYaw - this.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      const yawStep = diff * Math.min(1, dt * 11.5);
+      const yawAlpha = 1 - Math.exp(-11.5 * safeDt);
+      const yawStep = diff * yawAlpha;
       this.yaw += yawStep;
-      turnRate = dt > 0.0001 ? yawStep / dt : 0;
+      rawTurnRate = safeDt > 0.0001 ? THREE.MathUtils.clamp(yawStep / safeDt, -10, 10) : 0;
+    }
+    const turnAlpha = 1 - Math.exp(-14 * safeDt);
+    this.smoothTurnRate = THREE.MathUtils.lerp(this.smoothTurnRate, rawTurnRate, turnAlpha);
+    if (!moving && Math.abs(this.smoothTurnRate) < 0.002) {
+      this.smoothTurnRate = 0;
     }
 
     if (!simPaused && this.currentSpeed > 0.05) {
@@ -452,11 +535,12 @@ export class PlayerController {
 
     const groundY = this.getGroundHeight(this.position.x, this.position.z);
     if (this.isGrounded) {
-      // Smoothly glide across curbs/steps between road, promenade & Sunset Pier
+      // Smoothly glide across curbs/steps between road, plaza, fountain apron, promenade & Sunset Pier
       const stepDelta = groundY - this.position.y;
       if (Math.abs(stepDelta) < 0.48) {
-        this.position.y = THREE.MathUtils.lerp(this.position.y, groundY, Math.min(1, dt * 20));
-        if (Math.abs(groundY - this.position.y) < 0.001) {
+        const groundAlpha = 1 - Math.exp(-20 * safeDt);
+        this.position.y = THREE.MathUtils.lerp(this.position.y, groundY, groundAlpha);
+        if (Math.abs(groundY - this.position.y) < 0.0005) {
           this.position.y = groundY;
         }
       } else {
@@ -473,8 +557,8 @@ export class PlayerController {
       }
     }
 
-    this.rig.updateAnimation(dt, this.currentSpeed, sprint, !this.isGrounded, {
-      turnRate,
+    this.rig.updateAnimation(safeDt, this.currentSpeed, isSprinting, !this.isGrounded, {
+      turnRate: this.smoothTurnRate,
       landImpact,
       verticalVel: this.verticalVel,
     });
@@ -497,7 +581,7 @@ export class PlayerController {
     // Negative orbitPitch clamps camera above surface ground/water while lifting
     // the look target smoothly so upward shots frame the Maynila Eye, CBD towers, & gulls.
     const rightVec = this.tmpRight.set(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
-    const shoulderOff = this.cameraPreset === 'orbit' ? 0 : 0.45;
+    const shoulderOff = this.cameraPreset === 'orbit' ? 0 : ONFOOT_SHOULDER_OFFSET;
     const distScale = this.cameraPreset === 'far' ? 1.55 : this.cameraPreset === 'hood' ? 0.55 : 1.0;
     const dist = this.orbitDist * distScale;
 
@@ -507,14 +591,14 @@ export class PlayerController {
       this.position.x - Math.sin(this.orbitYaw) * cosPitch * dist + rightVec.x * shoulderOff;
     const camZ =
       this.position.z - Math.cos(this.orbitYaw) * cosPitch * dist + rightVec.z * shoulderOff;
-    const rawCamY = this.position.y + 1.48 + sinPitch * dist;
+    const rawCamY = this.position.y + ONFOOT_CAM_HEIGHT + sinPitch * dist;
     const minCamY = this.getGroundHeight(camX, camZ) + CAMERA_GROUND_CLEARANCE;
     const camY = Math.max(minCamY, rawCamY);
     const groundClampDeficit = Math.max(0, minCamY - rawCamY);
 
     const targetLook = this.tmpTargetLook.set(
       this.position.x + rightVec.x * shoulderOff,
-      this.position.y + 1.38 + groundClampDeficit,
+      this.position.y + ONFOOT_LOOK_HEIGHT + groundClampDeficit,
       this.position.z + rightVec.z * shoulderOff,
     );
     const camPos = this.tmpTargetPos.set(camX, camY, camZ);
@@ -524,9 +608,9 @@ export class PlayerController {
       camera.fov = 50;
       this.snapCameraNextFrame = false;
     } else {
-      this.camCurrentPos.lerp(camPos, Math.min(1, dt * 9.5));
-      this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 12));
-      camera.fov = THREE.MathUtils.lerp(camera.fov, sprint && moving ? 58 : 50, dt * 6);
+      this.camCurrentPos.lerp(camPos, 1 - Math.exp(-9.5 * safeDt));
+      this.camCurrentLook.lerp(targetLook, 1 - Math.exp(-12 * safeDt));
+      camera.fov = THREE.MathUtils.lerp(camera.fov, isSprinting ? 58 : 50, 1 - Math.exp(-6 * safeDt));
     }
 
     const minLerpedCamY =
