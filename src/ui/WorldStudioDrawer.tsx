@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
   Aperture,
   Car,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudRain,
   Download,
   Flag,
+  KeyRound,
+  Loader2,
   MapPin,
   Moon,
   Palette,
@@ -14,6 +18,7 @@ import {
   Play,
   Radio,
   RotateCcw,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -27,6 +32,13 @@ import {
   Eye,
 } from 'lucide-react';
 import { parseSnapshot, serializeSnapshot } from '@/engine/CommandBus';
+import {
+  AI_DIRECTOR_PRESETS,
+  clearGeminiApiKey,
+  loadGeminiApiKey,
+  runWorldDirector,
+  saveGeminiApiKey,
+} from '@/engine/WorldDirectorAI';
 import {
   FINISH_OPTIONS,
   PAINT_OPTIONS,
@@ -155,6 +167,21 @@ export function WorldStudioDrawer() {
     activeVehicleType ?? 'sportscar',
   );
   const [importText, setImportText] = useState('');
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiLog, setAiLog] = useState<
+    Array<{
+      id: number;
+      prompt: string;
+      source: 'local' | 'gemini';
+      explanation: string;
+      commandCount: number;
+    }>
+  >([]);
+  const [byokOpen, setByokOpen] = useState(false);
+  const [geminiKey, setGeminiKey] = useState(() => loadGeminiApiKey());
+  const [savedKeyPresent, setSavedKeyPresent] = useState(() => loadGeminiApiKey().trim().length > 0);
+  const aiLogSeqRef = useRef(0);
 
   useEffect(() => {
     if (tab === 'garage' && activeVehicleType) {
@@ -238,6 +265,60 @@ export function WorldStudioDrawer() {
     } catch (err) {
       showToast((err as Error).message);
     }
+  };
+
+  const executeDirective = async (rawPrompt: string) => {
+    const trimmed = rawPrompt.trim();
+    if (!trimmed || aiRunning) return;
+    setAiRunning(true);
+    try {
+      const storedKey = loadGeminiApiKey();
+      const res = await runWorldDirector(trimmed, storedKey || undefined);
+      for (const cmd of res.commands) {
+        dispatch(cmd);
+      }
+      aiLogSeqRef.current += 1;
+      setAiLog((prev) =>
+        [
+          {
+            id: aiLogSeqRef.current,
+            prompt: trimmed,
+            source: res.source,
+            explanation: res.explanation,
+            commandCount: res.commands.length,
+          },
+          ...prev,
+        ].slice(0, 6),
+      );
+      if (res.commands.length === 0) {
+        showToast(res.explanation);
+      }
+    } catch (err) {
+      showToast((err as Error).message || 'AI directive failed');
+    } finally {
+      setAiRunning(false);
+    }
+  };
+
+  const handleSaveGeminiKey = () => {
+    const trimmed = geminiKey.trim();
+    if (!trimmed) {
+      clearGeminiApiKey();
+      setSavedKeyPresent(false);
+      showToast('Cleared Gemini API key');
+      return;
+    }
+    saveGeminiApiKey(trimmed);
+    setGeminiKey(trimmed);
+    setSavedKeyPresent(true);
+    showToast('Saved Gemini API key locally');
+  };
+
+  const handleClearGeminiKey = () => {
+    clearGeminiApiKey();
+    setGeminiKey('');
+    setSavedKeyPresent(false);
+    showToast('Cleared Gemini API key');
   };
 
   return (
@@ -1504,25 +1585,193 @@ export function WorldStudioDrawer() {
 
         {tab === 'ai' && (
           <div className="space-y-3">
-            <div className="p-3 rounded-xl bg-gradient-to-br from-fuchsia-500/15 to-sky-500/15 border border-fuchsia-400/30 space-y-1.5">
-              <div className="flex items-center gap-1.5 font-black text-fuchsia-200 uppercase text-[11px]">
-                <Sparkles className="w-4 h-4" /> Opt-In Gemini 4 AI Studio
+            {/* Header Banner */}
+            <div className="p-2.5 rounded-xl bg-gradient-to-br from-fuchsia-500/15 to-sky-500/15 border border-fuchsia-400/30 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-black text-fuchsia-200 uppercase text-[10px] tracking-wider">
+                  <Sparkles className="w-3.5 h-3.5" /> AI World Director
+                </span>
+                <span
+                  className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border ${
+                    savedKeyPresent
+                      ? 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-200'
+                      : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                  }`}
+                >
+                  {savedKeyPresent ? 'GEMINI READY' : 'LOCAL OFFLINE'}
+                </span>
               </div>
-              <p className="text-[11px] text-white/75 leading-relaxed">
-                Phase 1 runs <strong>100% offline</strong> with zero API cost. Phase 7 plugs your optional Gemini API key directly into the Command Bus:
+              <p className="text-[10px] text-white/70 leading-snug">
+                Describe weather, chases, paint, radio, or boats in plain English. Runs offline for free.
               </p>
             </div>
-            {[
-              ['Nano Banana 3', 'Generate 2K/4K custom jeepney liveries, street billboards & PBR texture maps'],
-              ['Lyria 4 Radio', 'Generate & stem-edit OPM-inspired coastal driving tracks'],
-              ['Gemini 4 Live', 'Voice-interactive barangay NPCs & reactive live radio DJ'],
-              ['Gemini 4 Neon/Carbon', 'Natural-language World Studio editing ("Turn Baywalk into typhoon neon festival")'],
-            ].map(([title, desc]) => (
-              <div key={title} className="p-2.5 rounded-xl bg-white/6 border border-white/10">
-                <div className="font-bold text-amber-200 text-[11px]">{title}</div>
-                <div className="text-[10px] text-white/60 mt-0.5">{desc}</div>
+
+            {/* Prompt Input & Run */}
+            <div className="space-y-1.5">
+              <textarea
+                data-testid="ai-prompt-input"
+                rows={2}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void executeDirective(aiPrompt);
+                  }
+                }}
+                placeholder="e.g. Typhoon neon festival in BGC..."
+                className="w-full rounded-xl bg-slate-950/75 border border-white/15 px-2.5 py-2 text-[11px] text-white placeholder:text-white/35 focus:outline-none focus:border-fuchsia-400 resize-none"
+              />
+              <button
+                type="button"
+                data-testid="ai-run-btn"
+                disabled={aiRunning || aiPrompt.trim().length === 0}
+                onClick={() => void executeDirective(aiPrompt)}
+                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-fuchsia-500/80 to-sky-500/80 hover:from-fuchsia-400 hover:to-sky-400 disabled:opacity-45 disabled:cursor-not-allowed text-white font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition border border-white/20"
+              >
+                {aiRunning ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Running...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" /> Run Directive
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* 1-Click Presets */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Quick Directives
               </div>
-            ))}
+              <div className="grid grid-cols-2 gap-1.5">
+                {AI_DIRECTOR_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-testid={`ai-preset-${p.id}`}
+                    disabled={aiRunning}
+                    title={p.prompt}
+                    onClick={() => {
+                      setAiPrompt(p.prompt);
+                      void executeDirective(p.prompt);
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-white/6 hover:bg-white/14 disabled:opacity-45 border border-white/10 text-left text-[10px] font-bold text-amber-200/95 leading-tight cursor-pointer transition truncate"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Execution Log */}
+            <div className="space-y-1.5 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                  Execution Log
+                </span>
+                <button
+                  type="button"
+                  data-testid="ai-undo-btn"
+                  onClick={undo}
+                  className="px-2 py-0.5 rounded-md bg-white/8 hover:bg-white/16 border border-white/12 text-[9px] font-bold text-white/85 flex items-center gap-1 cursor-pointer transition"
+                  title="Undo last dispatched command"
+                >
+                  <Undo2 className="w-3 h-3" /> Undo Last
+                </button>
+              </div>
+              {aiLog.length === 0 ? (
+                <div className="p-2.5 rounded-lg bg-white/4 border border-white/8 text-[10px] text-white/45 text-center">
+                  No directives run yet. Try a quick preset above.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
+                  {aiLog.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="p-2 rounded-lg bg-slate-950/55 border border-white/10 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded border shrink-0 ${
+                            entry.source === 'gemini'
+                              ? 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-200'
+                              : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                          }`}
+                        >
+                          {entry.source === 'gemini' ? 'GEMINI' : 'LOCAL'}
+                        </span>
+                        <span className="text-[9px] font-mono text-amber-300/90 tabular-nums shrink-0">
+                          {entry.commandCount} {entry.commandCount === 1 ? 'cmd' : 'cmds'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-semibold text-white/90 truncate">
+                        “{entry.prompt}”
+                      </div>
+                      <div className="text-[9px] text-white/60 leading-snug">
+                        {entry.explanation}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible Optional Gemini API Key (BYOK) */}
+            <div className="rounded-xl bg-white/5 border border-white/10 overflow-hidden">
+              <button
+                type="button"
+                data-testid="ai-byok-toggle"
+                onClick={() => setByokOpen((v) => !v)}
+                className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/8 cursor-pointer transition"
+              >
+                <span className="flex items-center gap-1.5 text-[10px] font-bold text-white/80 min-w-0">
+                  <KeyRound className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span className="truncate">Optional Gemini API Key (BYOK)</span>
+                </span>
+                {byokOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-white/55 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-white/55 shrink-0" />
+                )}
+              </button>
+              {byokOpen && (
+                <div className="px-2.5 pb-2.5 pt-1 border-t border-white/8 space-y-2">
+                  <p className="text-[9px] text-white/55 leading-relaxed">
+                    Stored in your browser <span className="font-mono text-white/75">localStorage</span> only. Local offline parser always works at zero cost.
+                  </p>
+                  <input
+                    type="password"
+                    data-testid="ai-key-input"
+                    value={geminiKey}
+                    onChange={(e) => setGeminiKey(e.target.value)}
+                    placeholder="Paste Gemini API key (AIza...)"
+                    autoComplete="off"
+                    className="w-full rounded-lg bg-slate-950/75 border border-white/15 px-2 py-1.5 font-mono text-[10px] text-white placeholder:text-white/30 focus:outline-none focus:border-amber-400"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="ai-key-save-btn"
+                      onClick={handleSaveGeminiKey}
+                      className="py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 font-bold text-[10px] cursor-pointer transition"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="ai-key-clear-btn"
+                      onClick={handleClearGeminiKey}
+                      className="py-1.5 rounded-lg bg-rose-500/18 hover:bg-rose-500/30 border border-rose-400/35 text-rose-200 font-bold text-[10px] cursor-pointer transition"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

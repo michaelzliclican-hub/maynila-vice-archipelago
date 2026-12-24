@@ -12,7 +12,7 @@ import {
   isPointInRiver,
   isPointInWater,
 } from '@/gameplay/WaterPhysics';
-import { BoatController, DEFAULT_BOAT_SPECS } from '@/gameplay/BoatController';
+import { BoatController, DEFAULT_BOAT_SPECS, createWakeFoamTexture } from '@/gameplay/BoatController';
 import { createBoatRig } from '@/gameplay/BoatFactory';
 
 describe('WaterPhysics', () => {
@@ -161,6 +161,27 @@ describe('BoatController (headless scene = null)', () => {
     ctrl.dispose();
   });
 
+  it('spawns boat-bangka-pier well clear of Sunset Pier and cruises smoothly into open water', () => {
+    const ctrl = new BoatController(null, DEFAULT_BOAT_SPECS);
+    const start = ctrl.getBoatById('boat-bangka-pier')!;
+
+    expect(start.z - PIER_BOUNDS.maxZ).toBeGreaterThan(15);
+
+    let snap = start;
+    for (let i = 0; i < 60; i++) {
+      snap = ctrl.stepActiveBoat('boat-bangka-pier', 0.033, { throttle: 1, steer: 0 }, i * 0.033, 0)!;
+    }
+
+    // Drives cleanly south-west away from Sunset Pier toward Manila Bay & Buoy Gate 1 without wedging
+    expect(snap.z).toBeGreaterThan(start.z + 10);
+    expect(snap.x).toBeLessThan(start.x);
+    expect(snap.speedKmh).toBeGreaterThan(25);
+    expect(snap.z - PIER_BOUNDS.maxZ).toBeGreaterThan(25);
+    expect(createWakeFoamTexture()).toBeNull();
+
+    ctrl.dispose();
+  });
+
   it('accelerates, steers, and stays clear of Sunset Pier slab', () => {
     const ctrl = new BoatController(null, [
       {
@@ -228,7 +249,7 @@ describe('BoatController (headless scene = null)', () => {
   it('finds nearest boat and returns safe exit positions on pier, cove, and baywalk', () => {
     const ctrl = new BoatController(null, DEFAULT_BOAT_SPECS);
 
-    const nearPier = ctrl.findNearestBoat({ x: -194, y: 0.5, z: 31 }, 12);
+    const nearPier = ctrl.findNearestBoat({ x: -206, y: 0.5, z: 39 }, 12);
     expect(nearPier?.id).toBe('boat-bangka-pier');
     expect(ctrl.findNearestBoat({ x: 0, y: 0, z: 0 }, 12)).toBeNull();
 

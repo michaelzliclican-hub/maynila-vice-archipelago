@@ -59,9 +59,10 @@ export const DEFAULT_BOAT_SPECS: BoatSpec[] = [
     id: 'boat-bangka-pier',
     label: 'Manila Bay Bangka',
     variant: 'bangka',
-    x: -194,
-    z: 28,
-    yaw: Math.PI * 0.85,
+    x: -208,
+    z: 36,
+    // Local +Z is bow: -0.08*PI faces south-west (+Z, -X) toward open bay & Buoy Gate 1 (-210, 58)
+    yaw: -Math.PI * 0.08,
   },
   {
     id: 'boat-cove-speed',
@@ -166,6 +167,77 @@ function damp(current: number, target: number, lambda: number, dt: number): numb
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
 
+let cachedWakeFoamTexture: THREE.CanvasTexture | null | undefined;
+
+/**
+ * Generates and caches a soft radial oval foam CanvasTexture for boat wakes.
+ * Headless-safe: returns null when `document` is unavailable (e.g. Node/Vitest).
+ */
+export function createWakeFoamTexture(): THREE.CanvasTexture | null {
+  if (cachedWakeFoamTexture !== undefined) {
+    return cachedWakeFoamTexture;
+  }
+  if (typeof document === 'undefined') {
+    cachedWakeFoamTexture = null;
+    return null;
+  }
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    cachedWakeFoamTexture = null;
+    return null;
+  }
+
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(size * 0.5, size * 0.5);
+  ctx.scale(0.86, 1.0);
+  const outerGrad = ctx.createRadialGradient(0, 0, size * 0.04, 0, 0, size * 0.48);
+  outerGrad.addColorStop(0.0, 'rgba(248, 252, 255, 0.88)');
+  outerGrad.addColorStop(0.32, 'rgba(232, 244, 252, 0.62)');
+  outerGrad.addColorStop(0.64, 'rgba(210, 234, 248, 0.24)');
+  outerGrad.addColorStop(0.86, 'rgba(198, 226, 244, 0.06)');
+  outerGrad.addColorStop(1.0, 'rgba(190, 220, 240, 0.0)');
+  ctx.fillStyle = outerGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.48, 0, Math.PI * 2);
+  ctx.fill();
+
+  const fleckSeeds: ReadonlyArray<readonly [number, number, number, number]> = [
+    [-16, -24, 14, 0.34],
+    [18, -18, 12, 0.3],
+    [-22, 6, 11, 0.26],
+    [20, 12, 13, 0.28],
+    [-8, 22, 10, 0.22],
+    [9, -30, 10, 0.24],
+    [0, -4, 18, 0.28],
+    [-12, -8, 12, 0.2],
+  ];
+  for (const [fx, fy, fr, fa] of fleckSeeds) {
+    const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, fr);
+    g.addColorStop(0, `rgba(255, 255, 255, ${fa})`);
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  cachedWakeFoamTexture = tex;
+  return tex;
+}
+
 export class BoatController {
   private readonly scene: THREE.Scene | null;
   private readonly boats: BoatRuntimeState[] = [];
@@ -216,13 +288,16 @@ export class BoatController {
 
   private initWakePool(scene: THREE.Scene): void {
     // Horizontal quad with upward +Y normal (WebGPU MRT compliant)
-    const geo = new THREE.PlaneGeometry(1.5, 2.2);
+    const geo = new THREE.PlaneGeometry(1.75, 2.5);
     geo.rotateX(-Math.PI * 0.5);
+    geo.computeVertexNormals();
     this.wakeGeo = geo;
 
+    const foamMap = createWakeFoamTexture();
     for (let i = 0; i < MAX_WAKE_PARTICLES; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: '#f1f7fb',
+        map: foamMap ?? undefined,
         transparent: true,
         opacity: 0,
         depthWrite: false,

@@ -438,49 +438,51 @@ export function HudOverlay() {
         <Minimap />
 
         <div className="flex flex-col items-end gap-2">
-          {/* Car Radio Chip */}
-          <button
-            type="button"
-            data-testid="radio-chip"
-            onClick={() => dispatch({ type: 'CYCLE_RADIO_STATION', dir: 1 })}
-            title="Click or press B to cycle Car Radio"
-            className="pointer-events-auto hud-glass rounded-xl px-3 py-1.5 border border-white/15 hover:bg-white/15 transition flex items-center gap-2.5 text-left cursor-pointer max-w-[240px]"
-          >
-            <Radio
-              className={`w-3.5 h-3.5 shrink-0 ${
-                radio.isPlaying ? 'text-amber-300' : 'text-white/45'
-              }`}
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 leading-none">
-                <span className="text-[10px] font-black tracking-wider text-amber-300 tabular-nums">
-                  {radio.freq}
-                </span>
-                <span className="text-[10px] font-bold text-white/90 truncate">
-                  {radio.name}
-                </span>
+          {/* Car Radio Chip (hidden while Studio drawer is open so it doesn't peek behind it) */}
+          {!studioOpen && (
+            <button
+              type="button"
+              data-testid="radio-chip"
+              onClick={() => dispatch({ type: 'CYCLE_RADIO_STATION', dir: 1 })}
+              title="Click or press B to cycle Car Radio"
+              className="pointer-events-auto hud-glass rounded-xl px-3 py-1.5 border border-white/15 hover:bg-white/15 transition flex items-center gap-2.5 text-left cursor-pointer max-w-[240px]"
+            >
+              <Radio
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  radio.isPlaying ? 'text-amber-300' : 'text-white/45'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 leading-none">
+                  <span className="text-[10px] font-black tracking-wider text-amber-300 tabular-nums">
+                    {radio.freq}
+                  </span>
+                  <span className="text-[10px] font-bold text-white/90 truncate">
+                    {radio.name}
+                  </span>
+                </div>
+                <div className="text-[9px] text-white/55 truncate mt-0.5 leading-none">
+                  {radio.isPlaying ? radio.trackTitle : 'Press B to tune'}
+                </div>
               </div>
-              <div className="text-[9px] text-white/55 truncate mt-0.5 leading-none">
-                {radio.isPlaying ? radio.trackTitle : 'Press B to tune'}
-              </div>
-            </div>
-            {radio.isPlaying && (
-              <div className="flex items-end gap-0.5 h-3.5 shrink-0" aria-hidden="true">
-                <span
-                  className="w-0.5 h-2 rounded-full bg-amber-300 animate-pulse"
-                  style={{ animationDuration: '0.55s' }}
-                />
-                <span
-                  className="w-0.5 h-3.5 rounded-full bg-rose-400 animate-pulse"
-                  style={{ animationDuration: '0.45s', animationDelay: '0.15s' }}
-                />
-                <span
-                  className="w-0.5 h-2.5 rounded-full bg-sky-300 animate-pulse"
-                  style={{ animationDuration: '0.6s', animationDelay: '0.3s' }}
-                />
-              </div>
-            )}
-          </button>
+              {radio.isPlaying && (
+                <div className="flex items-end gap-0.5 h-3.5 shrink-0" aria-hidden="true">
+                  <span
+                    className="w-0.5 h-2 rounded-full bg-amber-300 animate-pulse"
+                    style={{ animationDuration: '0.55s' }}
+                  />
+                  <span
+                    className="w-0.5 h-3.5 rounded-full bg-rose-400 animate-pulse"
+                    style={{ animationDuration: '0.45s', animationDelay: '0.15s' }}
+                  />
+                  <span
+                    className="w-0.5 h-2.5 rounded-full bg-sky-300 animate-pulse"
+                    style={{ animationDuration: '0.6s', animationDelay: '0.3s' }}
+                  />
+                </div>
+              )}
+            </button>
+          )}
 
           {inBoat ? (
             <div className="hud-glass rounded-2xl px-5 py-3 min-w-[180px] text-right border border-cyan-400/40">

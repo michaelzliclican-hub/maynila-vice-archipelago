@@ -74,6 +74,7 @@ import { MissionSystem } from '@/gameplay/MissionSystem';
 import { BoatController, DEFAULT_BOAT_SPECS } from '@/gameplay/BoatController';
 import { SurfaceFxSystem } from '@/gameplay/SurfaceFxSystem';
 import { AmbientPropsSystem } from '@/gameplay/AmbientPropsSystem';
+import { CoastalLifeSystem } from '@/gameplay/CoastalLifeSystem';
 import { computeRepairCost, findNearbyRepairBay } from '@/gameplay/VehicleDamage';
 import {
   getFinishOption,
@@ -131,6 +132,7 @@ export class MaynilaEngine {
   private boats!: BoatController;
   private surfaceFx!: SurfaceFxSystem;
   private ambientProps!: AmbientPropsSystem;
+  private coastalLife!: CoastalLifeSystem;
   private stunts!: StuntComboSystem;
   private garage: GarageState = loadGarageState();
   private input!: InputManager;
@@ -282,6 +284,7 @@ export class MaynilaEngine {
     this.boats = new BoatController(this.scene, DEFAULT_BOAT_SPECS);
     this.surfaceFx = new SurfaceFxSystem(this.scene);
     this.ambientProps = new AmbientPropsSystem(this.scene, this.layout);
+    this.coastalLife = new CoastalLifeSystem(this.scene);
     this.stunts = new StuntComboSystem(this.scene);
     this.ensureSceneGeometryNormals();
     this.applyEntityGraphicsSettings();
@@ -2000,6 +2003,7 @@ export class MaynilaEngine {
       }
       this.surfaceFx.update(rawDt);
       this.ambientProps.update(rawDt, this.elapsed, atmo.rainIntensity);
+      this.coastalLife.update(rawDt, this.elapsed, atmo.nightFactor, atmo.rainIntensity);
     }
 
     const activeBoatSnapForAudio = this.activeBoatId ? this.boats.getBoatById(this.activeBoatId) : null;
@@ -2235,6 +2239,7 @@ export class MaynilaEngine {
     this.player?.dispose();
     this.audio.dispose();
     this.ambientProps?.dispose();
+    this.coastalLife?.dispose();
     this.stunts?.dispose();
     this.surfaceFx?.dispose();
     this.boats?.dispose();
