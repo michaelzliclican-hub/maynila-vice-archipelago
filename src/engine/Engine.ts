@@ -75,6 +75,20 @@ import { BoatController, DEFAULT_BOAT_SPECS } from '@/gameplay/BoatController';
 import { SurfaceFxSystem } from '@/gameplay/SurfaceFxSystem';
 import { AmbientPropsSystem } from '@/gameplay/AmbientPropsSystem';
 import { computeRepairCost, findNearbyRepairBay } from '@/gameplay/VehicleDamage';
+import {
+  getFinishOption,
+  getPaintOption,
+  getUnderglowOption,
+  loadGarageState,
+  resetVehicleCustom,
+  setVehicleFinish,
+  setVehiclePaint,
+  setVehicleUnderglow,
+  TUNING_UPGRADE_COSTS,
+  upgradeVehicleTuning,
+  type GarageState,
+} from '@/gameplay/GarageSystem';
+import { StuntComboSystem } from '@/gameplay/StuntComboSystem';
 import { commandBus, useGameStore } from '@/state/gameStore';
 
 const FIXED_DT = 1 / 60;
@@ -117,6 +131,8 @@ export class MaynilaEngine {
   private boats!: BoatController;
   private surfaceFx!: SurfaceFxSystem;
   private ambientProps!: AmbientPropsSystem;
+  private stunts!: StuntComboSystem;
+  private garage: GarageState = loadGarageState();
   private input!: InputManager;
   private audio = new AudioEngine();
   private vehicles: DrivableVehicle[] = [];
@@ -266,6 +282,7 @@ export class MaynilaEngine {
     this.boats = new BoatController(this.scene, DEFAULT_BOAT_SPECS);
     this.surfaceFx = new SurfaceFxSystem(this.scene);
     this.ambientProps = new AmbientPropsSystem(this.scene, this.layout);
+    this.stunts = new StuntComboSystem(this.scene);
     this.ensureSceneGeometryNormals();
     this.applyEntityGraphicsSettings();
 
@@ -359,6 +376,9 @@ export class MaynilaEngine {
         ).costPhp,
         boatBlips: this.boats.getBlips(),
         repairBayBlips: this.ambientProps.getRepairBayBlips(),
+        garage: this.garage,
+        stuntCombo: this.stunts.getComboState(),
+        stuntStats: this.stunts.getStats(),
         district: getDistrictAt(
           this.player.position.x,
           this.player.position.z,
@@ -930,6 +950,9 @@ export class MaynilaEngine {
         scene: this.scene,
         textures: this.textures,
       });
+      const garageEntry = this.garage.byType[v.type];
+      v.applyCustomLook(garageEntry.look);
+      v.applyTuning(garageEntry.tuning);
       this.vehicles.push(v);
     }
   }
@@ -974,6 +997,9 @@ export class MaynilaEngine {
     });
     vehicle.setHeadlightShadowsEnabled?.(this.graphics.headlightShadows);
     vehicle.setContactShadowVisible?.(this.graphics.contactShadows);
+    const garageEntry = this.garage.byType[vehicle.type];
+    vehicle.applyCustomLook(garageEntry.look);
+    vehicle.applyTuning(garageEntry.tuning);
     this.vehicles.push(vehicle);
     this.ensureSceneGeometryNormals();
     return vehicle;
@@ -1383,6 +1409,126 @@ export class MaynilaEngine {
         this.syncUIState();
         return;
       }
+      case 'SET_VEHICLE_PAINT': {
+        this.audio.unlock();
+        const prevPaint = this.garage.byType[cmd.vehicleType].look.paintId;
+        if (prevPaint === cmd.paintId) return;
+        const opt = getPaintOption(cmd.paintId);
+        if (opt.costPhp > 0 && !this.missions.spendCash(opt.costPhp)) {
+          store.showToast(
+            `Need ₱${opt.costPhp.toLocaleString()} (earn via Drifts or Missions)`,
+          );
+          return;
+        }
+        this.garage = setVehiclePaint(this.garage, cmd.vehicleType, cmd.paintId);
+        const entry = this.garage.byType[cmd.vehicleType];
+        for (const v of this.vehicles) {
+          if (v.type === cmd.vehicleType) v.applyCustomLook(entry.look);
+        }
+        this.audio.playCheckpoint();
+        store.showToast(
+          opt.costPhp > 0
+            ? `Purchased ${opt.label} paint (-₱${opt.costPhp.toLocaleString()})`
+            : `${VEHICLE_LABELS[cmd.vehicleType]} paint: ${opt.label}`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'SET_VEHICLE_FINISH': {
+        this.audio.unlock();
+        const prevFinish = this.garage.byType[cmd.vehicleType].look.finish;
+        if (prevFinish === cmd.finish) return;
+        const opt = getFinishOption(cmd.finish);
+        if (opt.costPhp > 0 && !this.missions.spendCash(opt.costPhp)) {
+          store.showToast(
+            `Need ₱${opt.costPhp.toLocaleString()} (earn via Drifts or Missions)`,
+          );
+          return;
+        }
+        this.garage = setVehicleFinish(this.garage, cmd.vehicleType, cmd.finish);
+        const entry = this.garage.byType[cmd.vehicleType];
+        for (const v of this.vehicles) {
+          if (v.type === cmd.vehicleType) v.applyCustomLook(entry.look);
+        }
+        this.audio.playCheckpoint();
+        store.showToast(
+          opt.costPhp > 0
+            ? `Purchased ${opt.label} finish (-₱${opt.costPhp.toLocaleString()})`
+            : `${VEHICLE_LABELS[cmd.vehicleType]} finish: ${opt.label}`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'SET_VEHICLE_UNDERGLOW': {
+        this.audio.unlock();
+        const prevGlow = this.garage.byType[cmd.vehicleType].look.underglow;
+        if (prevGlow === cmd.underglow) return;
+        const opt = getUnderglowOption(cmd.underglow);
+        if (opt.costPhp > 0 && !this.missions.spendCash(opt.costPhp)) {
+          store.showToast(
+            `Need ₱${opt.costPhp.toLocaleString()} (earn via Drifts or Missions)`,
+          );
+          return;
+        }
+        this.garage = setVehicleUnderglow(this.garage, cmd.vehicleType, cmd.underglow);
+        const entry = this.garage.byType[cmd.vehicleType];
+        for (const v of this.vehicles) {
+          if (v.type === cmd.vehicleType) v.applyCustomLook(entry.look);
+        }
+        this.audio.playCheckpoint();
+        store.showToast(
+          opt.costPhp > 0
+            ? `Purchased ${opt.label} underglow (-₱${opt.costPhp.toLocaleString()})`
+            : `${VEHICLE_LABELS[cmd.vehicleType]} underglow: ${opt.label}`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'UPGRADE_VEHICLE_TUNING': {
+        this.audio.unlock();
+        const curLevel = this.garage.byType[cmd.vehicleType].tuning[cmd.stat];
+        if (curLevel >= 3) {
+          store.showToast('Already at max level (Lv 3)');
+          return;
+        }
+        const nextLevel = (curLevel + 1) as 2 | 3;
+        const costPhp = TUNING_UPGRADE_COSTS[nextLevel];
+        if (!this.missions.spendCash(costPhp)) {
+          store.showToast(
+            `Need ₱${costPhp.toLocaleString()} (earn via Drifts or Missions)`,
+          );
+          return;
+        }
+        const res = upgradeVehicleTuning(this.garage, cmd.vehicleType, cmd.stat);
+        this.garage = res.nextState;
+        const entry = this.garage.byType[cmd.vehicleType];
+        for (const v of this.vehicles) {
+          if (v.type === cmd.vehicleType) v.applyTuning(entry.tuning);
+        }
+        const statLabel =
+          cmd.stat === 'engineLevel' ? 'Engine' : cmd.stat === 'gripLevel' ? 'Grip' : 'Boost';
+        this.audio.playCheckpoint();
+        store.showToast(
+          `Upgraded ${VEHICLE_LABELS[cmd.vehicleType]} ${statLabel} → Lv ${res.newLevel} (-₱${costPhp.toLocaleString()})`,
+        );
+        this.syncUIState();
+        return;
+      }
+      case 'RESET_VEHICLE_CUSTOM': {
+        this.audio.unlock();
+        this.garage = resetVehicleCustom(this.garage, cmd.vehicleType);
+        const entry = this.garage.byType[cmd.vehicleType];
+        for (const v of this.vehicles) {
+          if (v.type === cmd.vehicleType) {
+            v.applyCustomLook(entry.look);
+            v.applyTuning(entry.tuning);
+          }
+        }
+        this.audio.playCheckpoint();
+        store.showToast(`${VEHICLE_LABELS[cmd.vehicleType]} reset to Stock`);
+        this.syncUIState();
+        return;
+      }
       case 'RESET_WORLD': {
         if (this.activeBoatId) {
           this.activeBoatId = null;
@@ -1390,6 +1536,7 @@ export class MaynilaEngine {
           this.player.setContactShadowVisible(this.graphics.contactShadows);
         }
         this.boats.reset();
+        this.stunts.reset();
         this.surfaceFx.clear();
         this.skidAccum = 0;
         this.driftPuffAccum = 0;
@@ -1674,6 +1821,9 @@ export class MaynilaEngine {
           if (impact) {
             this.surfaceFx.emitSparkBurst(impact.pos.x, impact.pos.y, impact.pos.z, 7);
             this.audio.playCrash();
+            if (impact.damageDealt >= 4) {
+              this.stunts.registerCrash();
+            }
             if (impact.crossedCrack) {
               this.surfaceFx.emitGlassShards(impact.pos.x, impact.pos.y + 0.35, impact.pos.z, 8);
             }
@@ -1741,7 +1891,10 @@ export class MaynilaEngine {
           (kind) => {
             this.audio.playCrash();
             if (this.player.activeVehicle) {
-              this.player.activeVehicle.applyExternalBump(6.2);
+              const bumpRes = this.player.activeVehicle.applyExternalBump(6.2);
+              if (bumpRes.damageDealt >= 4) {
+                this.stunts.registerCrash();
+              }
               const vp = this.player.activeVehicle.getPosition();
               this.surfaceFx.emitSparkBurst(vp.x, vp.y + 0.45, vp.z, 5);
             }
@@ -1784,6 +1937,38 @@ export class MaynilaEngine {
           } else if (missionRes.event === 'failed') {
             this.audio.playMissionFail();
             useGameStore.getState().showToast('Mission Failed');
+          }
+
+          const activeBoatForStunt = this.activeBoatId
+            ? this.boats.getBoatById(this.activeBoatId)
+            : null;
+          const stuntSpeedKmh = activeVeh
+            ? activeVeh.getSpeedKmh()
+            : activeBoatForStunt
+              ? Math.abs(activeBoatForStunt.speedKmh)
+              : 0;
+          const stuntRes = this.stunts.update(FIXED_DT, {
+            x: this.player.position.x,
+            y: this.player.position.y,
+            z: this.player.position.z,
+            speedKmh: stuntSpeedKmh,
+            inVehicle: Boolean(activeVeh),
+            inBoat: Boolean(activeBoatForStunt),
+            isDrifting: Boolean(activeVeh?.isDrifting()),
+            isAirborne: Boolean(activeVeh?.isAirborne()),
+            timeSec: this.elapsed,
+            rainIntensity: atmo.rainIntensity,
+          });
+          if (stuntRes.bankedCashPhp) {
+            this.missions.addCash(stuntRes.bankedCashPhp);
+            this.audio.playCheckpoint();
+            useGameStore
+              .getState()
+              .showToast(`Banked +₱${stuntRes.bankedCashPhp.toLocaleString()}!`);
+          }
+          if (stuntRes.buoyCleared) {
+            this.audio.playCheckpoint();
+            useGameStore.getState().showToast('Slalom Buoy Gate +350!');
           }
         }
       } else {
@@ -1949,6 +2134,10 @@ export class MaynilaEngine {
       missionBlips: this.missions.getBlips(),
       boatBlips: this.boats.getBlips(),
       repairBayBlips: this.ambientProps.getRepairBayBlips(),
+      buoyBlips: this.stunts.getBuoyBlips(),
+      garage: this.garage,
+      stuntCombo: this.stunts.getComboState(),
+      stuntStats: this.stunts.getStats(),
       mission: this.missions.getState(),
       missionSummaries: this.missions.getSummaries(),
       progress: this.missions.getProgress(),
@@ -2046,6 +2235,7 @@ export class MaynilaEngine {
     this.player?.dispose();
     this.audio.dispose();
     this.ambientProps?.dispose();
+    this.stunts?.dispose();
     this.surfaceFx?.dispose();
     this.boats?.dispose();
     this.missions?.dispose();

@@ -10,6 +10,12 @@ import {
 } from './VehicleFactory';
 import { VEHICLE_SPECS, type VehicleSpec } from './VehicleSpecs';
 import { applyImpactDamage, getDamageStage, type DamageStage } from './VehicleDamage';
+import {
+  computeTuningMultipliers,
+  type TuningMultipliers,
+  type VehicleCustomLook,
+  type VehicleTuning,
+} from './GarageSystem';
 import { computeBuoyancyAccel, getWaveHeight, isPointInRiver } from './WaterPhysics';
 
 // Syncs live atmosphere nightFactor from Engine's parked-vehicle loop to the player-driven vehicle
@@ -117,6 +123,12 @@ export class DrivableVehicle {
   private lastRainIntensity = 0;
   private lastThrottle = 0;
   private lastHandbrake = false;
+
+  // Phase 5 garage tuning multipliers & launch/drift-exit boost state
+  private tuningMults: TuningMultipliers = { engineMult: 1, gripMult: 1, boostMult: 1, maxSpeedMult: 1 };
+  private boostImpulseTimer = 0;
+  private prevThrottleSign = 0;
+  private wasDriftingPrev = false;
 
   // Phase 4 progressive vehicle damage & water buoyancy state
   private integrity = 100;
@@ -246,6 +258,39 @@ export class DrivableVehicle {
 
   public setSirenActive(active: boolean, phase: number): void {
     this.rig.setSirenState?.(active, phase);
+  }
+
+  public applyCustomLook(look: VehicleCustomLook): void {
+    this.rig.applyCustomLook?.(look);
+  }
+
+  public applyTuning(tuning: VehicleTuning): void {
+    this.tuningMults = computeTuningMultipliers(tuning);
+    this.spec.wheels.forEach((w, idx) => {
+      this.controller.setWheelFrictionSlip(idx, this.spec.frictionSlip * this.tuningMults.gripMult);
+      this.controller.setWheelSideFrictionStiffness(
+        idx,
+        (w.isFront ? 1.1 : 1.0) * this.tuningMults.gripMult,
+      );
+    });
+  }
+
+  public isAirborne(): boolean {
+    for (let i = 0; i < this.spec.wheels.length; i++) {
+      if (this.controller.wheelIsInContact(i)) {
+        return false;
+      }
+    }
+    const pos = this.body.translation();
+    const groundY = getSurfaceGroundHeight(pos.x, pos.z);
+    const clearance = pos.y - groundY;
+    // Allow jump apex (vy ~ 0) when well above ground so Big Air doesn't split mid-flight
+    if (clearance > 1.05) return true;
+    if (clearance > 0.72) {
+      const vel = this.body.linvel();
+      return Math.abs(vel.y) > 0.35;
+    }
+    return false;
   }
 
   public getIntegrity(): number {
@@ -459,21 +504,46 @@ export class DrivableVehicle {
     const effectiveNight = nightFactor !== undefined ? nightFactor : lastObservedNightFactor;
 
     const speedKmh = this.getSpeedKmh();
-    const speedFactor = Math.max(0.45, 1 - speedKmh / (this.spec.maxSpeedKmh * 1.4));
+    const effectiveMaxSpeed = this.spec.maxSpeedKmh * this.tuningMults.maxSpeedMult;
+    const speedFactor = Math.max(0.45, 1 - speedKmh / (effectiveMaxSpeed * 1.4));
     const targetSteer = input.steer * this.spec.maxSteerAngle * speedFactor;
     this.currentSteer = THREE.MathUtils.lerp(this.currentSteer, targetSteer, Math.min(1, dt * 9));
 
     const speedMs = this.getSpeedMs();
+    const throttleSign = input.throttle > 0.2 ? 1 : input.throttle < -0.2 ? -1 : 0;
+    const driftingNow = this.isDrifting();
+    if (
+      isPlayerDriven &&
+      throttleSign > 0 &&
+      ((this.prevThrottleSign <= 0 && speedKmh < 28) || (this.wasDriftingPrev && !driftingNow))
+    ) {
+      this.boostImpulseTimer = 0.65;
+    }
+    this.prevThrottleSign = isPlayerDriven ? throttleSign : 0;
+    this.wasDriftingPrev = isPlayerDriven && driftingNow;
+    this.boostImpulseTimer = Math.max(0, this.boostImpulseTimer - dt);
+
+    const activeBoostMult =
+      this.boostImpulseTimer > 0 && input.throttle > 0 ? this.tuningMults.boostMult : 1.0;
+
     let engineForce = 0;
     let brake = 0;
 
     if (isPlayerDriven) {
       if (input.throttle > 0) {
         if (speedMs < -1.5) brake = this.spec.brakeForce;
-        else if (speedKmh < this.spec.maxSpeedKmh) engineForce = this.spec.maxEngineForce * input.throttle;
+        else if (speedKmh < effectiveMaxSpeed) {
+          engineForce =
+            this.spec.maxEngineForce *
+            this.tuningMults.engineMult *
+            activeBoostMult *
+            input.throttle;
+        }
       } else if (input.throttle < 0) {
         if (speedMs > 1.5) brake = this.spec.brakeForce;
-        else if (speedKmh < 38) engineForce = this.spec.reverseForce * input.throttle;
+        else if (speedKmh < 38 * this.tuningMults.maxSpeedMult) {
+          engineForce = this.spec.reverseForce * this.tuningMults.engineMult * input.throttle;
+        }
       } else {
         brake = 4; // gentle natural rolling resistance
       }
@@ -481,6 +551,7 @@ export class DrivableVehicle {
       brake = 24; // parked brake
     }
 
+    const baseGripFriction = this.spec.frictionSlip * this.tuningMults.gripMult;
     this.spec.wheels.forEach((w, idx) => {
       this.controller.setWheelSteering(idx, w.isFront ? this.currentSteer : 0);
       this.controller.setWheelEngineForce(idx, w.isDriven ? engineForce : 0);
@@ -488,9 +559,9 @@ export class DrivableVehicle {
       let wBrake = brake;
       if (input.handbrake && !w.isFront) {
         wBrake = this.spec.handbrakeForce;
-        this.controller.setWheelFrictionSlip(idx, this.spec.frictionSlip * 0.42);
+        this.controller.setWheelFrictionSlip(idx, baseGripFriction * 0.42);
       } else {
-        this.controller.setWheelFrictionSlip(idx, this.spec.frictionSlip);
+        this.controller.setWheelFrictionSlip(idx, baseGripFriction);
       }
       this.controller.setWheelBrake(idx, wBrake);
     });
@@ -587,6 +658,7 @@ export class DrivableVehicle {
     // Modulate headlight emissive & additive flare halos strictly by darkness/rain (never flare in bright noon!)
     this.rig.headLightsMat.emissiveIntensity =
       0.65 + effectiveNight * 2.8 + (isPlayerDriven && effectiveNight > 0.25 ? 0.65 : 0);
+    this.rig.setUnderglowNightFactor?.(effectiveNight);
 
     this.applyHeadlightBeam(isPlayerDriven, effectiveNight, this.lastRainIntensity);
 

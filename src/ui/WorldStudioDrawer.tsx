@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Anchor,
   Aperture,
@@ -9,6 +9,7 @@ import {
   Flag,
   MapPin,
   Moon,
+  Palette,
   Pause,
   Play,
   Radio,
@@ -18,6 +19,7 @@ import {
   Sun,
   Sunset,
   Trash2,
+  Trophy,
   Undo2,
   Upload,
   Wrench,
@@ -25,6 +27,12 @@ import {
   Eye,
 } from 'lucide-react';
 import { parseSnapshot, serializeSnapshot } from '@/engine/CommandBus';
+import {
+  FINISH_OPTIONS,
+  PAINT_OPTIONS,
+  TUNING_UPGRADE_COSTS,
+  UNDERGLOW_OPTIONS,
+} from '@/gameplay/GarageSystem';
 import {
   GRAPHICS_PRESETS,
   TELEPORT_PRESETS,
@@ -39,6 +47,29 @@ import {
 import { useGameStore } from '@/state/gameStore';
 
 const LOCAL_STORAGE_KEY = 'maynila_vice_archipelago_snapshot_v1';
+
+const GARAGE_VEHICLE_OPTIONS: Array<{ type: VehicleType; label: string }> = [
+  { type: 'sportscar', label: 'Coastal GT' },
+  { type: 'jeepney', label: 'Jeepney' },
+  { type: 'tricycle', label: 'Tricycle' },
+  { type: 'police', label: 'PNP Cruiser' },
+];
+
+const TUNING_ROWS: Array<{
+  stat: 'engineLevel' | 'gripLevel' | 'boostLevel';
+  label: string;
+  sublabel: string;
+}> = [
+  { stat: 'engineLevel', label: 'Engine Power', sublabel: 'Top speed & acceleration' },
+  { stat: 'gripLevel', label: 'Grip & Brakes', sublabel: 'Cornering & stopping force' },
+  { stat: 'boostLevel', label: 'Drift Boost', sublabel: 'Slide exit surge & combo pace' },
+];
+
+function getTuningUpgradeCost(level: 1 | 2 | 3): number | null {
+  if (level === 1) return TUNING_UPGRADE_COSTS[2];
+  if (level === 2) return TUNING_UPGRADE_COSTS[3];
+  return null;
+}
 
 function ToggleRow({
   label,
@@ -111,15 +142,29 @@ export function WorldStudioDrawer() {
   const missionSummaries = useGameStore((s) => s.missionSummaries);
   const progress = useGameStore((s) => s.progress);
   const radio = useGameStore((s) => s.radio);
+  const activeVehicleType = useGameStore((s) => s.activeVehicleType);
+  const garage = useGameStore((s) => s.garage);
+  const stuntStats = useGameStore((s) => s.stuntStats);
   const dispatch = useGameStore((s) => s.dispatch);
   const undo = useGameStore((s) => s.undo);
   const getSnapshot = useGameStore((s) => s.getSnapshot);
   const showToast = useGameStore((s) => s.showToast);
 
-  const [tab, setTab] = useState<'world' | 'graphics' | 'spawn' | 'missions' | 'io' | 'ai'>('world');
+  const [tab, setTab] = useState<'world' | 'graphics' | 'garage' | 'spawn' | 'missions' | 'io' | 'ai'>('world');
+  const [selectedGarageVehicle, setSelectedGarageVehicle] = useState<VehicleType>(
+    activeVehicleType ?? 'sportscar',
+  );
   const [importText, setImportText] = useState('');
 
+  useEffect(() => {
+    if (tab === 'garage' && activeVehicleType) {
+      setSelectedGarageVehicle(activeVehicleType);
+    }
+  }, [tab, activeVehicleType]);
+
   if (!studioOpen) return null;
+
+  const garageEntry = garage.byType[selectedGarageVehicle];
 
   const updateGraphics = (partial: Partial<GraphicsSettings>) => {
     dispatch({ type: 'SET_GRAPHICS_SETTINGS', settings: partial });
@@ -261,10 +306,11 @@ export function WorldStudioDrawer() {
       </div>
 
       {/* Tabs */}
-      <div className="px-2 pt-2 flex gap-0.5 border-b border-white/10">
+      <div className="px-2 pt-2 flex gap-0.5 border-b border-white/10 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {([
           ['world', 'Atmos'],
           ['graphics', 'Graphics'],
+          ['garage', 'Garage'],
           ['spawn', 'Spawn'],
           ['missions', 'Missions'],
           ['io', 'I/O'],
@@ -275,7 +321,7 @@ export function WorldStudioDrawer() {
             type="button"
             data-testid={`studio-tab-${id}`}
             onClick={() => setTab(id)}
-            className={`flex-1 pb-2 px-0.5 text-[10px] font-bold whitespace-nowrap border-b-2 cursor-pointer ${
+            className={`shrink-0 flex-1 pb-2 px-1.5 text-[10px] font-bold whitespace-nowrap border-b-2 cursor-pointer transition ${
               tab === id
                 ? 'border-amber-400 text-amber-300'
                 : 'border-transparent text-white/55 hover:text-white/85'
@@ -826,6 +872,290 @@ export function WorldStudioDrawer() {
               </div>
             </div>
           </>
+        )}
+
+        {tab === 'garage' && (
+          <div className="space-y-3.5">
+            {/* Active Cash & Vehicle Selector */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[10px] font-black tracking-widest uppercase text-white/60">
+                <span className="flex items-center gap-1">
+                  <Palette className="w-3 h-3 text-amber-300" /> Baywalk Garage
+                </span>
+                <span className="font-mono text-emerald-300 tabular-nums">
+                  ₱{progress.cashPhp.toLocaleString()}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {GARAGE_VEHICLE_OPTIONS.map((opt) => {
+                  const selected = selectedGarageVehicle === opt.type;
+                  const isSeated = activeVehicleType === opt.type;
+                  return (
+                    <button
+                      key={opt.type}
+                      type="button"
+                      data-testid={`garage-vehicle-${opt.type}`}
+                      onClick={() => setSelectedGarageVehicle(opt.type)}
+                      className={`px-2.5 py-1.5 rounded-xl border text-left flex items-center justify-between gap-1 cursor-pointer transition ${
+                        selected
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/6 border-white/10 text-white/80 hover:bg-white/12'
+                      }`}
+                    >
+                      <span className="font-bold text-[10px] truncate">{opt.label}</span>
+                      {isSeated && (
+                        <span className="text-[8px] font-black uppercase px-1 py-0.5 rounded bg-emerald-500/25 text-emerald-300 shrink-0">
+                          In
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Paint Color Swatches */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between text-[10px] font-black tracking-widest uppercase text-white/60">
+                <span>Paint Color</span>
+                <span className="text-amber-300 font-semibold normal-case">
+                  {PAINT_OPTIONS.find((p) => p.id === garageEntry.look.paintId)?.label ?? 'Stock'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {PAINT_OPTIONS.map((paint) => {
+                  const active = garageEntry.look.paintId === paint.id;
+                  const swatchBg =
+                    paint.hex ?? 'linear-gradient(135deg, #cbd5e1 0%, #64748b 100%)';
+                  return (
+                    <button
+                      key={paint.id}
+                      type="button"
+                      data-testid={`garage-paint-${paint.id}`}
+                      onClick={() =>
+                        dispatch({
+                          type: 'SET_VEHICLE_PAINT',
+                          vehicleType: selectedGarageVehicle,
+                          paintId: paint.id,
+                        })
+                      }
+                      className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 cursor-pointer transition min-w-0 ${
+                        active
+                          ? 'bg-amber-500/20 border-amber-400 ring-1 ring-amber-300/70'
+                          : 'bg-white/6 border-white/10 hover:bg-white/12'
+                      }`}
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full border shadow-inner shrink-0 ${
+                          active ? 'border-white ring-2 ring-amber-300/80' : 'border-white/25'
+                        }`}
+                        style={{ background: swatchBg }}
+                      />
+                      <span className="text-[9px] font-bold text-white/90 leading-none truncate w-full text-center">
+                        {paint.label}
+                      </span>
+                      <span className="text-[8px] font-mono font-bold text-emerald-300 leading-none">
+                        {paint.costPhp === 0 ? 'FREE' : `₱${paint.costPhp.toLocaleString()}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Finish Style */}
+            <div className="space-y-1.5 pt-2 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Finish Style
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {FINISH_OPTIONS.map((fin) => {
+                  const active = garageEntry.look.finish === fin.id;
+                  return (
+                    <button
+                      key={fin.id}
+                      type="button"
+                      data-testid={`garage-finish-${fin.id}`}
+                      title={fin.costPhp === 0 ? `${fin.label} (Free)` : `${fin.label} (₱${fin.costPhp.toLocaleString()})`}
+                      onClick={() =>
+                        dispatch({
+                          type: 'SET_VEHICLE_FINISH',
+                          vehicleType: selectedGarageVehicle,
+                          finish: fin.id,
+                        })
+                      }
+                      className={`py-1.5 rounded-lg border flex flex-col items-center gap-0.5 cursor-pointer transition ${
+                        active
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-white/6 border-white/10 text-white/75 hover:bg-white/12'
+                      }`}
+                    >
+                      <span className="text-[10px] font-bold leading-none">{fin.label}</span>
+                      <span className="text-[8px] font-mono text-emerald-300/90 leading-none">
+                        {fin.costPhp === 0 ? 'FREE' : `₱${fin.costPhp.toLocaleString()}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Neon Underglow */}
+            <div className="space-y-1.5 pt-2 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Neon Underglow
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {UNDERGLOW_OPTIONS.map((glow) => {
+                  const active = garageEntry.look.underglow === glow.id;
+                  return (
+                    <button
+                      key={glow.id}
+                      type="button"
+                      data-testid={`garage-underglow-${glow.id}`}
+                      title={glow.costPhp === 0 ? `${glow.label}` : `${glow.label} (₱${glow.costPhp.toLocaleString()})`}
+                      onClick={() =>
+                        dispatch({
+                          type: 'SET_VEHICLE_UNDERGLOW',
+                          vehicleType: selectedGarageVehicle,
+                          underglow: glow.id,
+                        })
+                      }
+                      className={`py-1.5 px-1 rounded-lg border flex flex-col items-center gap-1 text-[9px] font-bold cursor-pointer transition ${
+                        active
+                          ? 'bg-sky-500/25 border-sky-400 text-white'
+                          : 'bg-white/6 border-white/10 text-white/70 hover:bg-white/12'
+                      }`}
+                    >
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full ${
+                          glow.hex ? '' : 'bg-white/20 border border-white/30'
+                        }`}
+                        style={
+                          glow.hex
+                            ? {
+                                backgroundColor: glow.hex,
+                                boxShadow: active ? `0 0 8px ${glow.hex}` : 'none',
+                              }
+                            : undefined
+                        }
+                      />
+                      <span className="leading-none">{glow.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Performance Tuning */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
+                Performance Tuning
+              </div>
+              <div className="space-y-1.5">
+                {TUNING_ROWS.map((row) => {
+                  const level = garageEntry.tuning[row.stat];
+                  const cost = getTuningUpgradeCost(level);
+                  const isMax = cost === null;
+                  return (
+                    <div
+                      key={row.stat}
+                      className="p-2 rounded-xl bg-white/6 border border-white/10 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold text-white/95 leading-tight">
+                            {row.label}
+                          </div>
+                          <div className="text-[9px] text-white/45 leading-tight">
+                            {row.sublabel}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isMax}
+                          data-testid={`garage-upgrade-${row.stat}`}
+                          onClick={() =>
+                            dispatch({
+                              type: 'UPGRADE_VEHICLE_TUNING',
+                              vehicleType: selectedGarageVehicle,
+                              stat: row.stat,
+                            })
+                          }
+                          className={`px-2 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border shrink-0 transition ${
+                            isMax
+                              ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300 cursor-default'
+                              : 'bg-amber-500/25 hover:bg-amber-500/40 border-amber-400/60 text-amber-200 cursor-pointer'
+                          }`}
+                        >
+                          {isMax ? 'MAX' : `Upgrade ₱${cost.toLocaleString()}`}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex-1 grid grid-cols-3 gap-1">
+                          {([1, 2, 3] as const).map((pip) => (
+                            <span
+                              key={pip}
+                              className={`h-1.5 rounded-full transition ${
+                                pip <= level
+                                  ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                                  : 'bg-white/15'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-mono text-[9px] font-bold text-amber-300 tabular-nums shrink-0">
+                          Lv {level}/3
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Stunt Record Mini-Card */}
+            <div className="p-2.5 rounded-xl bg-slate-950/55 border border-white/12 space-y-2">
+              <div className="text-[10px] font-black tracking-widest uppercase text-amber-300 flex items-center gap-1">
+                <Trophy className="w-3 h-3" /> Stunt Records
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="rounded-lg bg-white/6 py-1.5 px-1 border border-white/8">
+                  <div className="text-[11px] font-black text-amber-200 tabular-nums">
+                    {Math.round(stuntStats.bestComboScore).toLocaleString()}
+                  </div>
+                  <div className="text-[8px] text-white/45 uppercase">Best Combo</div>
+                </div>
+                <div className="rounded-lg bg-white/6 py-1.5 px-1 border border-white/8">
+                  <div className="text-[11px] font-black text-sky-300 tabular-nums">
+                    {stuntStats.bestAirTimeSec.toFixed(1)}s
+                  </div>
+                  <div className="text-[8px] text-white/45 uppercase">Best Air</div>
+                </div>
+                <div className="rounded-lg bg-white/6 py-1.5 px-1 border border-white/8">
+                  <div className="text-[11px] font-black text-emerald-300 tabular-nums">
+                    {stuntStats.buoysCleared}
+                  </div>
+                  <div className="text-[8px] text-white/45 uppercase">Buoys</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Reset to Stock */}
+            <button
+              type="button"
+              data-testid="garage-reset-btn"
+              onClick={() =>
+                dispatch({
+                  type: 'RESET_VEHICLE_CUSTOM',
+                  vehicleType: selectedGarageVehicle,
+                })
+              }
+              className="w-full py-2 px-3 rounded-xl bg-rose-500/18 hover:bg-rose-500/30 border border-rose-400/35 text-rose-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset to Stock
+            </button>
+          </div>
         )}
 
         {tab === 'spawn' && (

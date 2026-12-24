@@ -430,6 +430,24 @@ export class MissionSystem {
     this.progress.totalDistanceKm += m / 1000;
   }
 
+  public addCash(amount: number): void {
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return;
+    const rounded = Math.round(amount);
+    if (rounded <= 0) return;
+    this.progress.cashPhp += rounded;
+    saveProgressState(this.progress);
+  }
+
+  public spendCash(amount: number): boolean {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return true;
+    const rounded = Math.round(amount);
+    if (rounded <= 0) return true;
+    if (this.progress.cashPhp < rounded) return false;
+    this.progress.cashPhp -= rounded;
+    saveProgressState(this.progress);
+    return true;
+  }
+
   update(
     dt: number,
     playerPos: { x: number; y: number; z: number },

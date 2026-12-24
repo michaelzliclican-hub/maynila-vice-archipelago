@@ -356,144 +356,189 @@ export function createMaterialRegistry(
       );
 
       // -----------------------------------------------------------------------
-      // 2. Realistic Deep Manila Bay Ocean (Marine Blue-Teal + Wave Normals + SSR + Glitter + Foam)
+      // 2. Realistic Deep Manila Bay Ocean (4-Octave Directional Swells + Exact Capillary Normals)
       // -----------------------------------------------------------------------
       const oceanMat = register(new MeshStandardNodeMaterial());
       const ox = positionWorld.x;
       const oz = positionWorld.z;
 
-      // Damping near seawall (shoreX = -175) so waves gently lap without clipping promenade
+      // Smooth damping near seawall (shoreX = -175) so waves gently lap without clipping promenade
       const shoreGap = clamp(float(-175).sub(ox), float(0), float(280));
-      const shoreDamp = smoothstep(float(0.5), float(9.5), shoreGap);
+      const shoreDamp = smoothstep(float(0.5), float(10.5), shoreGap);
+      const rainChop = float(1.0).add(uRain.mul(0.32));
 
-      // 4-octave Gerstner-inspired directional tropical swells
-      const p1 = ox.mul(0.072).add(oz.mul(0.028)).add(uTime.mul(1.38));
-      const p2 = oz.mul(0.096).sub(ox.mul(0.036)).sub(uTime.mul(1.06));
-      const p3 = ox.mul(0.185).add(oz.mul(0.142)).add(uTime.mul(2.15));
-      const p4 = ox.mul(0.32).sub(oz.mul(0.25)).sub(uTime.mul(2.8));
+      // 4 rotated, non-axis-aligned directional coastal swell octaves traveling roughly shoreward (+X)
+      // Angles: +14 deg, -26 deg, +41 deg, -58 deg; non-harmonic wavelengths (~77m, ~42m, ~23m, ~13m)
+      const s1Phase = ox.mul(0.0796).add(oz.mul(0.0198)).sub(uTime.mul(1.08));
+      const s2Phase = ox.mul(0.133).sub(oz.mul(0.0649)).sub(uTime.mul(1.42));
+      const s3Phase = ox.mul(0.2023).add(oz.mul(0.1758)).sub(uTime.mul(1.88));
+      const s4Phase = ox.mul(0.2501).sub(oz.mul(0.4003)).sub(uTime.mul(2.44));
 
-      const w1 = sin(p1).mul(0.34);
-      const w2 = cos(p2).mul(0.24);
-      const w3 = sin(p3).mul(0.12);
-      const w4 = cos(p4).mul(0.06);
-      const waveH = w1.add(w2).add(w3).add(w4).mul(shoreDamp);
+      const sw1 = sin(s1Phase).mul(0.3);
+      const sw2 = sin(s2Phase).mul(0.19);
+      const sw3 = sin(s3Phase).mul(0.1);
+      const sw4 = sin(s4Phase).mul(0.052);
+      const swellElevation = sw1.add(sw2).add(sw3).add(sw4);
 
+      // Keep vertex displacement to broad swells (matching ~11-22m mesh spacing with zero faceting)
+      const waveH = sw1.add(sw2).mul(shoreDamp).mul(rainChop);
       oceanMat.positionNode = positionLocal.add(vec3(0, waveH, 0));
 
-      // Analytical swell derivatives + fine wind-driven capillary ripples
-      const cap1 = ox.mul(0.92).add(oz.mul(0.68)).add(uTime.mul(3.4));
-      const cap2 = ox.mul(1.64).sub(oz.mul(1.28)).sub(uTime.mul(4.2));
-      const cap3 = ox.mul(3.15).add(oz.mul(2.65)).add(uTime.mul(5.8));
+      // Exact curl-free analytical gradients: for h = a*sin(kx*x + kz*z - w*t),
+      // dh/dx = a*kx*cos(phase) and dh/dz = a*kz*cos(phase) (never mix cos/sin across axes!).
+      const sw1C = cos(s1Phase);
+      const sw2C = cos(s2Phase);
+      const sw3C = cos(s3Phase);
+      const sw4C = cos(s4Phase);
 
-      const dHx = cos(p1)
-        .mul(0.34 * 0.072)
-        .add(sin(p2).mul(0.24 * 0.036))
-        .add(cos(p3).mul(0.12 * 0.185))
-        .sub(sin(p4).mul(0.06 * 0.32))
-        .add(cos(cap1).mul(0.048))
-        .add(cos(cap2).mul(0.034))
-        .add(cos(cap3).mul(0.02));
+      const swellSlopeX = sw1C
+        .mul(0.3 * 0.0796)
+        .add(sw2C.mul(0.19 * 0.133))
+        .add(sw3C.mul(0.1 * 0.2023))
+        .add(sw4C.mul(0.052 * 0.2501));
+      const swellSlopeZ = sw1C
+        .mul(0.3 * 0.0198)
+        .sub(sw2C.mul(0.19 * 0.0649))
+        .add(sw3C.mul(0.1 * 0.1758))
+        .sub(sw4C.mul(0.052 * 0.4003));
 
-      const dHz = cos(p1)
-        .mul(0.34 * 0.028)
-        .sub(sin(p2).mul(0.24 * 0.096))
-        .add(cos(p3).mul(0.12 * 0.142))
-        .add(sin(p4).mul(0.06 * 0.25))
-        .add(sin(cap1).mul(0.045))
-        .sub(sin(cap2).mul(0.032))
-        .add(sin(cap3).mul(0.018));
+      // 4 rotated fine wind-chop & capillary ripple octaves (6.7m down to 1.16m)
+      // Distance-faded to prevent sub-pixel shimmer on far bay horizons while keeping boat views crisp
+      const camDistW = length(cameraPosition.sub(positionWorld));
+      const capMidFade = smoothstep(float(360), float(55), camDistW);
+      const capNearFade = smoothstep(float(210), float(24), camDistW);
 
-      const waveNormalW = normalize(vec3(dHx.mul(-2.4), float(1.0), dHz.mul(-2.4)));
+      const c1Phase = ox.mul(0.8716).add(oz.mul(0.3521)).sub(uTime.mul(2.65));
+      const c2Phase = ox.mul(1.2214).sub(oz.mul(1.1389)).sub(uTime.mul(3.52));
+      const c3Phase = ox.mul(1.1397).add(oz.mul(2.9688)).sub(uTime.mul(4.86));
+      const c4Phase = ox.mul(1.0341).sub(oz.mul(5.3203)).sub(uTime.mul(6.28));
+
+      const c1C = cos(c1Phase).mul(capMidFade);
+      const c2C = cos(c2Phase).mul(capMidFade);
+      const c3C = cos(c3Phase).mul(capNearFade);
+      const c4C = cos(c4Phase).mul(capNearFade);
+
+      const capGain = float(0.85).add(uRain.mul(0.55));
+      const capSlopeX = c1C
+        .mul(0.036 * 0.9272)
+        .add(c2C.mul(0.028 * 0.7314))
+        .add(c3C.mul(0.019 * 0.3584))
+        .add(c4C.mul(0.013 * 0.1908))
+        .mul(capGain);
+      const capSlopeZ = c1C
+        .mul(0.036 * 0.3746)
+        .sub(c2C.mul(0.028 * 0.682))
+        .add(c3C.mul(0.019 * 0.9336))
+        .sub(c4C.mul(0.013 * 0.9816))
+        .mul(capGain);
+
+      const swellGain = float(2.35).mul(rainChop);
+      const totalSlopeX = swellSlopeX.mul(swellGain).add(capSlopeX).mul(shoreDamp);
+      const totalSlopeZ = swellSlopeZ.mul(swellGain).add(capSlopeZ).mul(shoreDamp);
+
+      const waveNormalW = normalize(vec3(totalSlopeX.negate(), float(1.0), totalSlopeZ.negate()));
       oceanMat.normalNode = worldNormalToView(waveNormalW);
 
+      // Physical water Schlick Fresnel (F0 = 0.02 for IOR 1.333)
       const waterNdv = clamp(dot(waveNormalW, viewDirW), float(0), float(1));
-      const waterFresnel = pow(float(1).sub(waterNdv), float(5.0));
+      const waterFresnel = clamp(
+        float(0.02).add(float(0.98).mul(pow(float(1.0).sub(waterNdv), float(5.0)))),
+        float(0.02),
+        float(1.0),
+      );
 
-      // Physically dark tropical marine blue-teal absorption (authentic Manila Bay, zero bright cartoon cyan!)
-      const shoreDist = clamp(shoreGap.div(68), float(0), float(1));
-      const shallowsMarine = color('#114a54');
-      const midMarineBlue = color('#082d3f');
-      const deepBayNavy = color('#041827');
-      const stormNavy = color('#0a1b26');
+      // Smooth tropical Manila Bay palette: deep blue-teal troughs -> sun-lit turquoise-slate crests
+      const shoreDist = clamp(shoreGap.div(75), float(0), float(1));
+      const deepTrough = color('#0a2f3d');
+      const midTrough = color('#0d3b4c');
+      const midCrest = color('#1e6473');
+      const sunlitCrest = color('#2c7b88');
+      const stormTint = color('#0b202c');
 
-      let seaColor = mix(shallowsMarine, midMarineBlue, smoothstep(float(0.0), float(0.34), shoreDist));
-      seaColor = mix(seaColor, deepBayNavy, smoothstep(float(0.24), float(0.94), shoreDist));
-      seaColor = mix(seaColor, stormNavy, uRain.mul(0.55));
+      const troughColor = mix(midTrough, deepTrough, smoothstep(float(0.0), float(0.88), shoreDist));
+      const crestColor = mix(sunlitCrest, midCrest, smoothstep(float(0.0), float(0.75), shoreDist));
 
-      const crestFactor = smoothstep(float(-0.24), float(0.4), waveH);
-      const seaBody = mix(seaColor.mul(0.75), mix(seaColor, color('#185e68'), float(0.34)), crestFactor);
+      const crestFactor = smoothstep(float(-0.48), float(0.48), swellElevation);
+      const sunCrestWeight = crestFactor.mul(float(0.68).add(float(1).sub(shoreDist).mul(0.2)));
+      let seaBody = mix(troughColor, crestColor, clamp(sunCrestWeight, float(0), float(1)));
+      seaBody = mix(seaBody, stormTint, uRain.mul(0.48));
 
-      // Subtle subsurface green-teal scatter through sunlit wave crests
-      const subsurfaceScatter = color('#145861')
-        .mul(crestFactor.mul(0.65).add(float(1).sub(shoreDist).mul(0.35)))
-        .mul(float(0.12).mul(float(1).sub(uNight.mul(0.82))).mul(float(1).sub(uRain.mul(0.52))));
+      // Smooth grazing Fresnel sky-slate reflection blend (no hard stripes or contour rings)
+      const grazingTint = mix(
+        mix(color('#3d6473'), color('#7b6d63'), uSunset.mul(0.32)),
+        color('#182a3b'),
+        uNight,
+      );
+      seaBody = mix(seaBody, grazingTint, clamp(waterFresnel.mul(0.38), float(0), float(0.38)));
 
-      // Crisp photographic golden sun glitter path + cool silver moonlight shimmer
-      const sunFlatDir = normalize(vec3(sunDirN.x, max(sunDirN.y, float(0.12)), sunDirN.z));
+      // Soft subsurface marine scatter through elevated crests
+      const subsurfaceScatter = color('#1c6a76')
+        .mul(crestFactor.mul(0.62).add(float(1).sub(shoreDist).mul(0.25)))
+        .mul(float(0.095).mul(float(1).sub(uNight.mul(0.84))).mul(float(1).sub(uRain.mul(0.5))));
+
+      // Gentle golden sun-glitter path toward uSunDir at sunset + cool silver moonlight shimmer
+      const sunFlatDir = normalize(vec3(sunDirN.x, max(sunDirN.y, float(0.11)), sunDirN.z));
       const halfSun = normalize(sunFlatDir.add(viewDirW));
-      const ndh = max(dot(waveNormalW, halfSun), float(0));
-      const sparklePinpoints = pow(ndh, float(280)).mul(3.8);
-      const sunPathRibbon = pow(ndh, float(84)).mul(0.88);
-      const sunVis = float(1).sub(uRain.mul(0.8)).mul(float(1).sub(uNight.mul(0.86)));
-      const sunGold = mix(uSunColor, color('#ffb962'), uSunset.mul(0.55));
+      const ndh = clamp(dot(waveNormalW, halfSun), float(0), float(1));
+      const sparklePinpoints = pow(ndh, float(220)).mul(1.85);
+      const sunPathRibbon = pow(ndh, float(52)).mul(0.55);
+      const sunVis = float(1).sub(uRain.mul(0.82)).mul(float(1).sub(uNight.mul(0.88)));
+      const sunGold = mix(uSunColor, color('#ffc06e'), uSunset.mul(0.55));
       const sunPathGlow = sunGold.mul(sparklePinpoints.add(sunPathRibbon)).mul(sunVis);
       const moonPathGlow = color('#8bb2e0').mul(
-        pow(ndh, float(110)).mul(0.45).mul(uNight).mul(float(1).sub(uRain.mul(0.6))),
+        pow(ndh, float(90)).mul(0.32).mul(uNight).mul(float(1).sub(uRain.mul(0.6))),
       );
 
-      // Multi-band breaking shoreline & Sunset Pier piling foam crests
-      const shoreWarp = sin(oz.mul(0.14).add(uTime.mul(0.72)))
-        .mul(1.6)
-        .add(cos(oz.mul(0.31).sub(uTime.mul(1.12))).mul(0.85));
+      // Soft subtle shoreline foam near x = -175 (non-axis-aligned smooth waves, zero tiling grid)
+      const fw1 = sin(oz.mul(0.17).add(ox.mul(0.09)).sub(uTime.mul(0.82)));
+      const fw2 = sin(oz.mul(0.33).sub(ox.mul(0.21)).add(uTime.mul(1.18)));
+      const fw3 = sin(ox.mul(0.41).add(oz.mul(0.27)).sub(uTime.mul(1.64)));
+      const softFoamNoise = fw1.mul(0.48).add(fw2.mul(0.32)).add(fw3.mul(0.2)).mul(0.5).add(0.5);
+
+      const shoreWarp = fw1.mul(1.4).add(fw2.mul(0.75));
       const warpedGap = max(float(0), shoreGap.add(shoreWarp));
 
-      const surgeFoam = smoothstep(float(4.8), float(0.32), warpedGap).mul(
-        smoothstep(float(0.18), float(0.72), sin(oz.mul(0.4).add(uTime.mul(2.3))).mul(0.5).add(0.5)),
+      const edgeLap = smoothstep(float(4.6), float(0.25), warpedGap).mul(
+        smoothstep(float(0.22), float(0.78), softFoamNoise),
       );
-      const crestPhase = warpedGap.mul(0.52).add(uTime.mul(2.2));
-      const ribbon1 = smoothstep(float(0.7), float(0.94), sin(crestPhase).mul(0.5).add(0.5));
-      const ribbon2 = smoothstep(float(0.76), float(0.96), cos(crestPhase.mul(1.62).sub(0.8)).mul(0.5).add(0.5));
-      const foamLace = organicNoise2D(ox.sub(uTime.mul(1.0)), oz, 0.48);
-      const breakerZone = smoothstep(float(26.0), float(2.2), warpedGap);
-      const breakerFoam = ribbon1
-        .mul(0.9)
-        .add(ribbon2.mul(0.58))
-        .mul(breakerZone)
-        .mul(smoothstep(float(0.34), float(0.7), foamLace));
+      const surfWash = smoothstep(float(18.0), float(1.6), warpedGap)
+        .mul(smoothstep(float(0.46), float(0.86), softFoamNoise))
+        .mul(sin(warpedGap.mul(0.28).add(uTime.mul(1.45))).mul(0.35).add(0.45));
 
-      // Foam collar hugging Sunset Pier pilings (x in [-242, -174], z in [-16, 16])
+      // Subtle broken foam hugging Sunset Pier pilings (x in [-242, -174], z in [-16, 16])
       const pierDx = max(max(float(-242).sub(ox), float(0)), ox.sub(float(-174)));
       const pierDz = max(max(float(-16).sub(oz), float(0)), oz.sub(float(16)));
       const pierDist = pierDx.add(pierDz);
-      const pierFoam = smoothstep(float(5.0), float(0.42), pierDist).mul(
-        smoothstep(float(0.28), float(0.74), sin(ox.mul(0.5).add(oz.mul(0.44)).add(uTime.mul(2.5))).mul(0.5).add(0.5)),
+      const pierFoam = smoothstep(float(4.2), float(0.35), pierDist).mul(
+        smoothstep(float(0.3), float(0.8), softFoamNoise),
       );
 
       const totalFoam = clamp(
-        surgeFoam.mul(0.94).add(breakerFoam.mul(0.88)).add(pierFoam.mul(0.72)),
+        edgeLap.mul(0.68).add(surfWash.mul(0.42)).add(pierFoam.mul(0.45)),
         float(0),
-        float(1),
+        float(0.76),
       );
       const foamColor = mix(
-        mix(color('#dde6eb'), color('#f0dec9'), uSunset.mul(0.28)),
+        mix(color('#d4e2e6'), color('#e6d9c9'), uSunset.mul(0.26)),
         color('#637382'),
         clamp(uNight.mul(0.65).add(uRain.mul(0.25)), float(0), float(1)),
       );
 
       const oceanCloudAtten = cloudShadowDapple(ox, oz, 0.8);
-      oceanMat.colorNode = mix(seaBody, foamColor, totalFoam.mul(0.92)).mul(oceanCloudAtten);
-      // Low roughness (~0.085) enables sharp live PMREM sky Fresnel + live SSR reflections!
-      oceanMat.roughnessNode = mix(
-        mix(float(0.085), float(0.14), waterFresnel),
-        float(0.8),
-        totalFoam,
+      oceanMat.colorNode = mix(seaBody, foamColor, totalFoam.mul(0.82)).mul(oceanCloudAtten);
+      // Realistic open-water roughness strictly within [0.08, 0.24], slightly choppier in rain
+      const openWaterRough = clamp(
+        mix(float(0.085), float(0.155), waterFresnel).add(uRain.mul(0.075)),
+        float(0.08),
+        float(0.24),
       );
-      oceanMat.metalnessNode = mix(float(0.08), float(0.02), totalFoam);
+      oceanMat.roughnessNode = mix(openWaterRough, float(0.78), totalFoam);
+      oceanMat.metalnessNode = mix(float(0.06), float(0.02), totalFoam);
       oceanMat.emissiveNode = subsurfaceScatter
         .add(sunPathGlow.mul(oceanCloudAtten))
         .add(moonPathGlow)
-        .mul(float(1).sub(totalFoam.mul(0.82)))
-        .add(foamColor.mul(totalFoam.mul(0.08).mul(float(1).sub(uNight.mul(0.7)))));
+        .mul(float(1).sub(totalFoam.mul(0.78)))
+        .add(foamColor.mul(totalFoam.mul(0.06).mul(float(1).sub(uNight.mul(0.7)))));
 
       // -----------------------------------------------------------------------
       // 3. CBD Glass Skyscrapers — Real TSL 3D Interior Box-Projection Parallax!

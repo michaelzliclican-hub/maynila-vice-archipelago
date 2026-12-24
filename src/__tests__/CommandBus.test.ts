@@ -127,4 +127,57 @@ describe('CommandBus & Snapshot Serialization', () => {
     ]);
     expect(bus.getHistory(10)).toHaveLength(6);
   });
+
+  it('dispatches Phase 5 garage customization and tuning commands with summaries', () => {
+    const bus = new CommandBus();
+    const received: string[] = [];
+
+    bus.setHandler((cmd) => {
+      received.push(cmd.type);
+      return undefined;
+    });
+
+    const paintRec = bus.dispatch({
+      type: 'SET_VEHICLE_PAINT',
+      vehicleType: 'sportscar',
+      paintId: 'coral_sunset',
+    });
+    expect(paintRec.summary).toContain('coral_sunset');
+
+    const finishRec = bus.dispatch({
+      type: 'SET_VEHICLE_FINISH',
+      vehicleType: 'sportscar',
+      finish: 'metallic',
+    });
+    expect(finishRec.summary).toContain('metallic');
+
+    const glowRec = bus.dispatch({
+      type: 'SET_VEHICLE_UNDERGLOW',
+      vehicleType: 'jeepney',
+      underglow: 'cyan',
+    });
+    expect(glowRec.summary).toContain('cyan');
+
+    const tuneRec = bus.dispatch({
+      type: 'UPGRADE_VEHICLE_TUNING',
+      vehicleType: 'police',
+      stat: 'engineLevel',
+    });
+    expect(tuneRec.summary).toContain('engineLevel');
+
+    const resetRec = bus.dispatch({
+      type: 'RESET_VEHICLE_CUSTOM',
+      vehicleType: 'tricycle',
+    });
+    expect(resetRec.summary).toMatch(/Reset tricycle to stock/i);
+
+    expect(received).toEqual([
+      'SET_VEHICLE_PAINT',
+      'SET_VEHICLE_FINISH',
+      'SET_VEHICLE_UNDERGLOW',
+      'UPGRADE_VEHICLE_TUNING',
+      'RESET_VEHICLE_CUSTOM',
+    ]);
+    expect(bus.getHistory(10)).toHaveLength(5);
+  });
 });

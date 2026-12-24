@@ -11,6 +11,7 @@ import {
   type EngineCommand,
   type EntitySummary,
   type GameMode,
+  type GarageState,
   type GraphicsSettings,
   type MinimapBlip,
   type MissionState,
@@ -19,12 +20,41 @@ import {
   type ProgressState,
   type RadioState,
   type RendererBackend,
+  type StuntComboState,
+  type StuntStatsState,
   type Vec3,
+  type VehicleGarageEntry,
   type VehicleType,
   type WantedState,
   type WeatherPreset,
   type WorldSnapshot,
 } from '@/engine/types';
+
+function createDefaultGarageEntry(): VehicleGarageEntry {
+  return {
+    look: {
+      paintId: 'stock',
+      finish: 'gloss',
+      underglow: 'off',
+    },
+    tuning: {
+      engineLevel: 1,
+      gripLevel: 1,
+      boostLevel: 1,
+    },
+  };
+}
+
+function createDefaultGarageState(): GarageState {
+  return {
+    byType: {
+      jeepney: createDefaultGarageEntry(),
+      tricycle: createDefaultGarageEntry(),
+      sportscar: createDefaultGarageEntry(),
+      police: createDefaultGarageEntry(),
+    },
+  };
+}
 
 export const commandBus = new CommandBus();
 
@@ -65,6 +95,10 @@ export interface GameUIState {
   missionBlips: MinimapBlip[];
   boatBlips: MinimapBlip[];
   repairBayBlips: MinimapBlip[];
+  buoyBlips: MinimapBlip[];
+  garage: GarageState;
+  stuntCombo: StuntComboState;
+  stuntStats: StuntStatsState;
   mission: MissionState;
   missionSummaries: MissionSummary[];
   progress: ProgressState;
@@ -128,6 +162,26 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   missionBlips: [],
   boatBlips: [],
   repairBayBlips: [],
+  buoyBlips: [],
+  garage: createDefaultGarageState(),
+  stuntCombo: {
+    active: false,
+    kind: null,
+    label: null,
+    score: 0,
+    multiplier: 1,
+    bankTimerRatio: 0,
+    lastBankedCash: 0,
+    lastBankedLabel: null,
+    resultBannerTimer: 0,
+    busted: false,
+  },
+  stuntStats: {
+    bestComboScore: 0,
+    bestAirTimeSec: 0,
+    totalStuntCashPhp: 0,
+    buoysCleared: 0,
+  },
   mission: {
     status: 'idle',
     activeMissionId: null,

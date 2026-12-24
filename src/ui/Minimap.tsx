@@ -15,6 +15,7 @@ export function Minimap() {
   const missionBlips = useGameStore((s) => s.missionBlips);
   const boatBlips = useGameStore((s) => s.boatBlips);
   const repairBayBlips = useGameStore((s) => s.repairBayBlips);
+  const buoyBlips = useGameStore((s) => s.buoyBlips);
   const wanted = useGameStore((s) => s.wanted);
   const district = useGameStore((s) => s.district);
 
@@ -183,6 +184,23 @@ export function Minimap() {
       ctx.restore();
     }
 
+    // Buoy slalom gate markers (small crisp orange-white hollow circles in Manila Bay)
+    for (const buoy of buoyBlips) {
+      const p = toLocal(buoy.x, buoy.z);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.3, 0, Math.PI * 2);
+      ctx.strokeStyle = buoy.color ?? '#fb923c';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 1.4, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // AI traffic blips
     for (const t of trafficBlips) {
       const p = toLocal(t.x, t.z);
@@ -318,7 +336,7 @@ export function Minimap() {
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, boatBlips, repairBayBlips, wanted.stars, district]);
+  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, boatBlips, repairBayBlips, buoyBlips, wanted.stars, district]);
 
   return (
     <div className="relative pointer-events-none">

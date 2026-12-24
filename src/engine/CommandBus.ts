@@ -90,6 +90,16 @@ function formatSummary(cmd: EngineCommand): string {
       return 'Repair active vehicle';
     case 'BOARD_BOAT':
       return cmd.boatId ? `Board boat → ${cmd.boatId}` : 'Board nearest boat';
+    case 'SET_VEHICLE_PAINT':
+      return `Paint ${cmd.vehicleType} → ${cmd.paintId}`;
+    case 'SET_VEHICLE_FINISH':
+      return `Finish ${cmd.vehicleType} → ${cmd.finish}`;
+    case 'SET_VEHICLE_UNDERGLOW':
+      return `Underglow ${cmd.vehicleType} → ${cmd.underglow}`;
+    case 'UPGRADE_VEHICLE_TUNING':
+      return `Upgrade ${cmd.vehicleType} → ${cmd.stat}`;
+    case 'RESET_VEHICLE_CUSTOM':
+      return `Reset ${cmd.vehicleType} to stock`;
   }
 }
 

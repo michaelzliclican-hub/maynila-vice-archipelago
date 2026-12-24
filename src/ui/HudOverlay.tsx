@@ -59,6 +59,7 @@ export function HudOverlay() {
   const progress = useGameStore((s) => s.progress);
   const radio = useGameStore((s) => s.radio);
   const photoMode = useGameStore((s) => s.photoMode);
+  const stuntCombo = useGameStore((s) => s.stuntCombo);
 
   const dispatch = useGameStore((s) => s.dispatch);
   const toggleStudioOpen = useGameStore((s) => s.toggleStudioOpen);
@@ -351,6 +352,57 @@ export function HudOverlay() {
 
       {/* Contextual Center-Bottom Prompt */}
       <div className="flex flex-col items-center gap-2 pointer-events-none">
+        {/* Drift / Stunt Combo Pill */}
+        {(stuntCombo.active || stuntCombo.resultBannerTimer > 0) && (
+          <div
+            data-testid="stunt-combo-pill"
+            className={`hud-glass rounded-2xl px-4 py-1.5 border shadow-2xl min-w-[180px] text-center transition-colors ${
+              stuntCombo.active
+                ? 'border-amber-400/70 shadow-amber-950/50'
+                : stuntCombo.busted
+                  ? 'border-rose-500/80 shadow-rose-950/60'
+                  : 'border-emerald-400/80 shadow-emerald-950/50'
+            }`}
+          >
+            {stuntCombo.active ? (
+              <>
+                <div className="flex items-center justify-center gap-1.5 text-xs font-black tracking-[0.14em] uppercase leading-tight">
+                  <span className="text-amber-300">
+                    {stuntCombo.label ?? (stuntCombo.kind ? stuntCombo.kind.replace('_', ' ') : 'STUNT')}
+                  </span>
+                  <span className="text-white/40">•</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {Math.round(stuntCombo.score).toLocaleString()}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/25 border border-amber-300/40 text-[10px] font-mono text-amber-200 tabular-nums leading-none">
+                    ×{stuntCombo.multiplier}
+                  </span>
+                </div>
+                <div className="w-full h-1 rounded-full bg-white/15 mt-1 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-500 via-amber-300 to-yellow-200 transition-all duration-75"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, stuntCombo.bankTimerRatio * 100))}%`,
+                    }}
+                  />
+                </div>
+              </>
+            ) : stuntCombo.busted ? (
+              <div className="text-xs font-black tracking-[0.16em] uppercase text-rose-400">
+                COMBO LOST
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-1.5 text-xs font-black tracking-[0.12em] uppercase text-emerald-300">
+                <span>BANKED +₱{stuntCombo.lastBankedCash.toLocaleString()}!</span>
+                {stuntCombo.lastBankedLabel && (
+                  <span className="text-[10px] text-white/75 font-bold">
+                    {stuntCombo.lastBankedLabel}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {!inVehicle && !inBoat && nearbyVehicleLabel && gameMode === 'play' && (
           <div className="hud-glass rounded-full px-5 py-2 border border-amber-300/50 text-xs font-bold tracking-wide text-white shadow-2xl">
             Press <span className="px-1.5 py-0.5 mx-1 rounded bg-amber-400 text-slate-950 font-black">E</span> to drive{' '}

@@ -2,6 +2,64 @@ export type DistrictId = 'baywalk' | 'cbd' | 'oldtown' | 'skyway' | 'port_cove';
 
 export type VehicleType = 'jeepney' | 'tricycle' | 'sportscar' | 'police';
 
+export type VehiclePaintId =
+  | 'stock'
+  | 'pearl_cream'
+  | 'coral_sunset'
+  | 'coastal_teal'
+  | 'makati_silver'
+  | 'emerald_bay'
+  | 'saffron_gold'
+  | 'crimson_gt'
+  | 'midnight_black';
+
+export type VehicleFinish = 'gloss' | 'metallic' | 'matte';
+
+export type UnderglowColor = 'off' | 'cyan' | 'coral' | 'gold' | 'emerald';
+
+export interface VehicleTuning {
+  engineLevel: 1 | 2 | 3;
+  gripLevel: 1 | 2 | 3;
+  boostLevel: 1 | 2 | 3;
+}
+
+export interface VehicleCustomLook {
+  paintId: VehiclePaintId;
+  finish: VehicleFinish;
+  underglow: UnderglowColor;
+}
+
+export interface VehicleGarageEntry {
+  look: VehicleCustomLook;
+  tuning: VehicleTuning;
+}
+
+export interface GarageState {
+  byType: Record<VehicleType, VehicleGarageEntry>;
+}
+
+export type StuntKind = 'drift' | 'big_air' | 'speed_run' | 'buoy_gate';
+
+export interface StuntComboState {
+  active: boolean;
+  kind: StuntKind | null;
+  label: string | null;
+  score: number;
+  multiplier: number;
+  bankTimerRatio: number;
+  lastBankedCash: number;
+  lastBankedLabel: string | null;
+  resultBannerTimer: number;
+  busted: boolean;
+}
+
+export interface StuntStatsState {
+  bestComboScore: number;
+  bestAirTimeSec: number;
+  totalStuntCashPhp: number;
+  buoysCleared: number;
+}
+
 export type WantedStatus = 'clear' | 'pursuit' | 'evading';
 
 export interface WantedState {
@@ -303,7 +361,8 @@ export type MinimapBlip = {
     | 'checkpoint'
     | 'mission_start'
     | 'boat'
-    | 'repair';
+    | 'repair'
+    | 'buoy';
   vehicleType?: VehicleType;
   color?: string;
   label?: string;
@@ -527,6 +586,30 @@ export type EngineCommand =
   | {
       type: 'BOARD_BOAT';
       boatId?: string;
+    }
+  | {
+      type: 'SET_VEHICLE_PAINT';
+      vehicleType: VehicleType;
+      paintId: VehiclePaintId;
+    }
+  | {
+      type: 'SET_VEHICLE_FINISH';
+      vehicleType: VehicleType;
+      finish: VehicleFinish;
+    }
+  | {
+      type: 'SET_VEHICLE_UNDERGLOW';
+      vehicleType: VehicleType;
+      underglow: UnderglowColor;
+    }
+  | {
+      type: 'UPGRADE_VEHICLE_TUNING';
+      vehicleType: VehicleType;
+      stat: 'engineLevel' | 'gripLevel' | 'boostLevel';
+    }
+  | {
+      type: 'RESET_VEHICLE_CUSTOM';
+      vehicleType: VehicleType;
     };
 
 export interface CommandRecord {

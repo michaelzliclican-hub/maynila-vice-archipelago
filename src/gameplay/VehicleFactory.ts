@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import type { VehicleType } from '@/engine/types';
 import type { ProceduralTexturePack } from '@/rendering/proceduralTextures';
 import { createCrackedGlassTexture, type DamageStage } from '@/gameplay/VehicleDamage';
+import {
+  getFinishOption,
+  getPaintOption,
+  getUnderglowOption,
+  type VehicleCustomLook,
+} from '@/gameplay/GarageSystem';
 import { SPORTS_CAR_PALETTES, TRICYCLE_PALETTES, VEHICLE_SPECS } from './VehicleSpecs';
 
 export interface VehicleRigOptions {
@@ -19,6 +25,8 @@ export interface VehicleRig {
   setHeadlightBeam?: (intensity: number, active: boolean, singleBeamOnly?: boolean) => void;
   setSirenState?: (active: boolean, phase: number) => void;
   setDamageStage?: (stage: DamageStage) => void;
+  applyCustomLook?: (look: VehicleCustomLook) => void;
+  setUnderglowNightFactor?: (nightFactor: number) => void;
   dispose: () => void;
 }
 
@@ -52,6 +60,7 @@ interface SharedVehicleTextures {
   plateTex: THREE.CanvasTexture | null;
   contactShadow: THREE.CanvasTexture | null;
   mistPuff: THREE.CanvasTexture | null;
+  underglow: THREE.CanvasTexture | null;
 }
 
 let cachedTextures: SharedVehicleTextures | null = null;
@@ -370,6 +379,25 @@ function getSharedVehicleTextures(): SharedVehicleTextures {
     mistPuff.needsUpdate = true;
   }
 
+  // 9. Procedural soft radial Neon Underglow decal texture (tinted via material color)
+  let underglow: THREE.CanvasTexture | null = null;
+  const glowPair = createCanvas(256, 256);
+  if (glowPair) {
+    const [c, ctx] = glowPair;
+    ctx.clearRect(0, 0, 256, 256);
+    const rad = ctx.createRadialGradient(128, 128, 14, 128, 128, 122);
+    rad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+    rad.addColorStop(0.32, 'rgba(255, 255, 255, 0.68)');
+    rad.addColorStop(0.62, 'rgba(255, 255, 255, 0.28)');
+    rad.addColorStop(0.86, 'rgba(255, 255, 255, 0.06)');
+    rad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 256, 256);
+    underglow = new THREE.CanvasTexture(c);
+    underglow.colorSpace = THREE.SRGBColorSpace;
+    underglow.needsUpdate = true;
+  }
+
   cachedTextures = {
     tireBump,
     tireRoughness,
@@ -382,6 +410,7 @@ function getSharedVehicleTextures(): SharedVehicleTextures {
     plateTex,
     contactShadow,
     mistPuff,
+    underglow,
   };
   return cachedTextures;
 }
@@ -1133,6 +1162,52 @@ export function createVehicleRig(
   let setHeadlightBeam: ((intensity: number, active: boolean, singleBeamOnly?: boolean) => void) | undefined;
   let setSirenState: ((active: boolean, phase: number) => void) | undefined;
   let setDamageStage: ((stage: DamageStage) => void) | undefined;
+  let applyPaintAndFinish: ((look: VehicleCustomLook) => void) | undefined;
+  let currentDamageStage: DamageStage = 'pristine';
+
+  // Under-chassis Neon Underglow glow plane (valid upward normal for WebGPU MRT)
+  const glowDims =
+    type === 'jeepney'
+      ? { w: 3.4, l: 6.8 }
+      : type === 'tricycle'
+        ? { w: 2.9, l: 3.6 }
+        : { w: 3.2, l: 5.6 };
+  const underglowGeo = new THREE.PlaneGeometry(glowDims.w, glowDims.l);
+  underglowGeo.rotateX(-Math.PI * 0.5);
+  underglowGeo.computeVertexNormals();
+  const underglowMat = new THREE.MeshBasicMaterial({
+    color: '#22e5ff',
+    map: shared.underglow ?? undefined,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const underglowMesh = new THREE.Mesh(underglowGeo, underglowMat);
+  underglowMesh.name = 'vehicle-underglow';
+  underglowMesh.position.set(0, -0.34, 0);
+  underglowMesh.visible = false;
+  underglowMesh.castShadow = false;
+  underglowMesh.receiveShadow = false;
+  underglowMesh.renderOrder = 2;
+  root.add(underglowMesh);
+
+  let underglowActive = false;
+  let lastUnderglowNightFactor = 0.28;
+  const setUnderglowNightFactor = (nightFactor: number): void => {
+    lastUnderglowNightFactor = THREE.MathUtils.clamp(nightFactor, 0, 1);
+    if (!underglowActive) {
+      underglowMesh.visible = false;
+      underglowMat.opacity = 0;
+      return;
+    }
+    underglowMesh.visible = true;
+    underglowMat.opacity = 0.28 + lastUnderglowNightFactor * 0.52;
+  };
 
   if (type === 'jeepney') {
     const liveryTex =
@@ -1479,10 +1554,22 @@ export function createVehicleRig(
     crackMesh.renderOrder = 3;
     root.add(crackMesh);
 
+    const stockSolidColor = new THREE.Color(solidHex);
+    const stockSolidMetalness = solidMat.metalness;
+    const stockSolidRoughness = solidMat.roughness;
+    const stockSolidClearcoat = solidMat.clearcoat;
+    const stockSolidClearcoatRough = solidMat.clearcoatRoughness;
+    const stockSideColor = new THREE.Color(liveryTex ? '#ffffff' : solidHex);
+    const stockSideMetalness = bodySideMat.metalness;
+    const stockSideRoughness = bodySideMat.roughness;
+    const stockSideClearcoat = bodySideMat.clearcoat;
+    const stockSideClearcoatRough = bodySideMat.clearcoatRoughness;
+
     const baseSolidColor = solidMat.color.clone();
-    const baseSolidRough = solidMat.roughness;
-    const baseSideRough = bodySideMat.roughness;
+    let baseSolidRough = solidMat.roughness;
+    let baseSideRough = bodySideMat.roughness;
     setDamageStage = (stage: DamageStage) => {
+      currentDamageStage = stage;
       if (stage === 'pristine') {
         crackMesh.visible = false;
         crackMat.opacity = 0;
@@ -1508,6 +1595,52 @@ export function createVehicleRig(
         solidMat.roughness = Math.min(0.88, baseSolidRough + 0.3);
         bodySideMat.roughness = Math.min(0.88, baseSideRough + 0.28);
       }
+    };
+    applyPaintAndFinish = (look: VehicleCustomLook) => {
+      const paintOpt = getPaintOption(look.paintId);
+      const finishOpt = getFinishOption(look.finish);
+      const paintHex = paintOpt.hex;
+      const useStockFinish = paintHex === null && look.finish === 'gloss';
+
+      if (paintHex === null) {
+        baseSolidColor.copy(stockSolidColor);
+        bodySideMat.color.copy(stockSideColor);
+        const nextMap = liveryTex ?? null;
+        if (bodySideMat.map !== nextMap) {
+          bodySideMat.map = nextMap;
+          bodySideMat.needsUpdate = true;
+        }
+      } else {
+        baseSolidColor.set(paintHex);
+        bodySideMat.color.set(paintHex);
+        if (bodySideMat.map !== null) {
+          bodySideMat.map = null;
+          bodySideMat.needsUpdate = true;
+        }
+      }
+
+      if (useStockFinish) {
+        solidMat.metalness = stockSolidMetalness;
+        baseSolidRough = stockSolidRoughness;
+        solidMat.clearcoat = stockSolidClearcoat;
+        solidMat.clearcoatRoughness = stockSolidClearcoatRough;
+        bodySideMat.metalness = stockSideMetalness;
+        baseSideRough = stockSideRoughness;
+        bodySideMat.clearcoat = stockSideClearcoat;
+        bodySideMat.clearcoatRoughness = stockSideClearcoatRough;
+      } else {
+        const ccRough = look.finish === 'matte' ? 0.58 : look.finish === 'metallic' ? 0.08 : 0.06;
+        solidMat.metalness = finishOpt.metalness;
+        baseSolidRough = finishOpt.roughness;
+        solidMat.clearcoat = finishOpt.clearcoat;
+        solidMat.clearcoatRoughness = ccRough;
+        bodySideMat.metalness = finishOpt.metalness;
+        baseSideRough = finishOpt.roughness;
+        bodySideMat.clearcoat = finishOpt.clearcoat;
+        bodySideMat.clearcoatRoughness = ccRough;
+      }
+
+      setDamageStage?.(currentDamageStage);
     };
 
     const wsDivider = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.66, 0.08), darkTrimMat);
@@ -1660,14 +1793,87 @@ export function createVehicleRig(
       clearcoat: 0.92,
       clearcoatRoughness: 0.09,
     });
+    const sidecarLiveryTex = textures.tricycleSidecar ?? null;
     const sidecarMat = new THREE.MeshPhysicalMaterial({
-      color: textures.tricycleSidecar ? '#ffffff' : colorHex,
-      map: textures.tricycleSidecar ?? undefined,
+      color: sidecarLiveryTex ? '#ffffff' : colorHex,
+      map: sidecarLiveryTex ?? undefined,
       roughness: 0.28,
       metalness: 0.42,
       clearcoat: 0.85,
       clearcoatRoughness: 0.11,
     });
+    const stockTriSolidColor = new THREE.Color(colorHex);
+    const stockTriSolidMetalness = sidecarSolidMat.metalness;
+    const stockTriSolidRoughness = sidecarSolidMat.roughness;
+    const stockTriSolidClearcoat = sidecarSolidMat.clearcoat;
+    const stockTriSolidClearcoatRough = sidecarSolidMat.clearcoatRoughness;
+    const stockTriSideColor = new THREE.Color(sidecarLiveryTex ? '#ffffff' : colorHex);
+    const stockTriSideMetalness = sidecarMat.metalness;
+    const stockTriSideRoughness = sidecarMat.roughness;
+    const stockTriSideClearcoat = sidecarMat.clearcoat;
+    const stockTriSideClearcoatRough = sidecarMat.clearcoatRoughness;
+    const triBaseSolidColor = sidecarSolidMat.color.clone();
+    const triBaseSideColor = sidecarMat.color.clone();
+    let triBaseSolidRough = sidecarSolidMat.roughness;
+    let triBaseSideRough = sidecarMat.roughness;
+
+    setDamageStage = (stage: DamageStage) => {
+      currentDamageStage = stage;
+      const mult =
+        stage === 'pristine' ? 1.0 : stage === 'scratched' ? 0.95 : stage === 'cracked' ? 0.86 : 0.72;
+      const roughAdd =
+        stage === 'pristine' ? 0 : stage === 'scratched' ? 0.08 : stage === 'cracked' ? 0.18 : 0.3;
+      sidecarSolidMat.color.copy(triBaseSolidColor).multiplyScalar(mult);
+      sidecarMat.color.copy(triBaseSideColor).multiplyScalar(mult);
+      sidecarSolidMat.roughness = Math.min(0.88, triBaseSolidRough + roughAdd);
+      sidecarMat.roughness = Math.min(0.88, triBaseSideRough + roughAdd);
+    };
+
+    applyPaintAndFinish = (look: VehicleCustomLook) => {
+      const paintOpt = getPaintOption(look.paintId);
+      const finishOpt = getFinishOption(look.finish);
+      const paintHex = paintOpt.hex;
+      const useStockFinish = paintHex === null && look.finish === 'gloss';
+
+      if (paintHex === null) {
+        triBaseSolidColor.copy(stockTriSolidColor);
+        triBaseSideColor.copy(stockTriSideColor);
+        if (sidecarMat.map !== sidecarLiveryTex) {
+          sidecarMat.map = sidecarLiveryTex;
+          sidecarMat.needsUpdate = true;
+        }
+      } else {
+        triBaseSolidColor.set(paintHex);
+        triBaseSideColor.set(paintHex);
+        if (sidecarMat.map !== null) {
+          sidecarMat.map = null;
+          sidecarMat.needsUpdate = true;
+        }
+      }
+
+      if (useStockFinish) {
+        sidecarSolidMat.metalness = stockTriSolidMetalness;
+        triBaseSolidRough = stockTriSolidRoughness;
+        sidecarSolidMat.clearcoat = stockTriSolidClearcoat;
+        sidecarSolidMat.clearcoatRoughness = stockTriSolidClearcoatRough;
+        sidecarMat.metalness = stockTriSideMetalness;
+        triBaseSideRough = stockTriSideRoughness;
+        sidecarMat.clearcoat = stockTriSideClearcoat;
+        sidecarMat.clearcoatRoughness = stockTriSideClearcoatRough;
+      } else {
+        const ccRough = look.finish === 'matte' ? 0.58 : look.finish === 'metallic' ? 0.08 : 0.06;
+        sidecarSolidMat.metalness = finishOpt.metalness;
+        triBaseSolidRough = finishOpt.roughness;
+        sidecarSolidMat.clearcoat = finishOpt.clearcoat;
+        sidecarSolidMat.clearcoatRoughness = ccRough;
+        sidecarMat.metalness = finishOpt.metalness;
+        triBaseSideRough = finishOpt.roughness;
+        sidecarMat.clearcoat = finishOpt.clearcoat;
+        sidecarMat.clearcoatRoughness = ccRough;
+      }
+
+      setDamageStage?.(currentDamageStage);
+    };
     const canopyMat = new THREE.MeshStandardMaterial({
       color: '#bab2a2',
       roughness: 0.62,
@@ -2248,10 +2454,17 @@ export function createVehicleRig(
     crackMesh.renderOrder = 3;
     root.add(crackMesh);
 
+    const stockPaintColor = new THREE.Color(colorHex);
+    const stockPaintMetalness = paintMat.metalness;
+    const stockPaintRoughness = paintMat.roughness;
+    const stockPaintClearcoat = paintMat.clearcoat;
+    const stockPaintClearcoatRough = paintMat.clearcoatRoughness;
+
     const basePaintColor = paintMat.color.clone();
-    const basePaintRough = paintMat.roughness;
-    const baseClearcoatRough = paintMat.clearcoatRoughness;
+    let basePaintRough = paintMat.roughness;
+    let baseClearcoatRough = paintMat.clearcoatRoughness;
     setDamageStage = (stage: DamageStage) => {
+      currentDamageStage = stage;
       if (stage === 'pristine') {
         crackMesh.visible = false;
         crackMat.opacity = 0;
@@ -2277,6 +2490,33 @@ export function createVehicleRig(
         paintMat.roughness = Math.min(0.85, basePaintRough + 0.34);
         paintMat.clearcoatRoughness = Math.min(0.7, baseClearcoatRough + 0.26);
       }
+    };
+    applyPaintAndFinish = (look: VehicleCustomLook) => {
+      const paintOpt = getPaintOption(look.paintId);
+      const finishOpt = getFinishOption(look.finish);
+      const paintHex = paintOpt.hex;
+      const useStockFinish = paintHex === null && look.finish === 'gloss';
+
+      if (paintHex === null) {
+        basePaintColor.copy(stockPaintColor);
+      } else {
+        basePaintColor.set(paintHex);
+      }
+
+      if (useStockFinish) {
+        paintMat.metalness = stockPaintMetalness;
+        basePaintRough = stockPaintRoughness;
+        paintMat.clearcoat = stockPaintClearcoat;
+        baseClearcoatRough = stockPaintClearcoatRough;
+      } else {
+        const ccRough = look.finish === 'matte' ? 0.58 : look.finish === 'metallic' ? 0.08 : 0.06;
+        paintMat.metalness = finishOpt.metalness;
+        basePaintRough = finishOpt.roughness;
+        paintMat.clearcoat = finishOpt.clearcoat;
+        baseClearcoatRough = ccRough;
+      }
+
+      setDamageStage?.(currentDamageStage);
     };
 
     const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.032, 1.1), coupeGlassMat);
@@ -2529,6 +2769,20 @@ export function createVehicleRig(
 
   bindHeadlightGlowController(headLightsMat, glowMaterials);
 
+  const applyCustomLook = (look: VehicleCustomLook): void => {
+    applyPaintAndFinish?.(look);
+    const glowOpt = getUnderglowOption(look.underglow);
+    if (glowOpt.hex) {
+      underglowMat.color.set(glowOpt.hex);
+      underglowActive = true;
+      setUnderglowNightFactor(lastUnderglowNightFactor);
+    } else {
+      underglowActive = false;
+      underglowMesh.visible = false;
+      underglowMat.opacity = 0;
+    }
+  };
+
   return {
     root,
     wheels,
@@ -2539,6 +2793,8 @@ export function createVehicleRig(
     setHeadlightBeam,
     setSirenState,
     setDamageStage,
+    applyCustomLook,
+    setUnderglowNightFactor,
     dispose: () => {
       const geos = new Set<THREE.BufferGeometry>();
       const mats = new Set<THREE.Material>();
