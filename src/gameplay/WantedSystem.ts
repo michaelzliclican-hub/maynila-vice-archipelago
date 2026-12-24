@@ -31,6 +31,8 @@ interface PursuitUnit {
   speed: number;
 }
 
+const _tmpHeliTarget = new THREE.Vector3();
+
 interface PoliceHelicopter {
   root: THREE.Group;
   mainRotor: THREE.Group;
@@ -38,6 +40,8 @@ interface PoliceHelicopter {
   searchLight: THREE.SpotLight;
   searchTarget: THREE.Object3D;
   beaconMat: THREE.MeshStandardMaterial;
+  geos: THREE.BufferGeometry[];
+  mats: THREE.Material[];
   angle: number;
   pos: THREE.Vector3;
 }
@@ -48,6 +52,9 @@ export class WantedSystem {
   private readonly group = new THREE.Group();
   private readonly units: PursuitUnit[] = [];
   private readonly roadblockGroup = new THREE.Group();
+  private readonly roadblockGeos: THREE.BufferGeometry[] = [];
+  private readonly roadblockMats: THREE.Material[] = [];
+  private readonly roadblockRigs: VehicleRig[] = [];
   private readonly strobeLight: THREE.PointLight;
   private heli: PoliceHelicopter | null = null;
   private heat = 0;
@@ -74,17 +81,20 @@ export class WantedSystem {
 
   private buildRoadblockMeshes(): void {
     const barrierGeo = new THREE.BoxGeometry(3.2, 1.05, 0.72);
+    const stripeGeo = new THREE.BoxGeometry(3.22, 0.24, 0.76);
     const barrierMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.55 });
     const stripeMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.7 });
     const coneMat = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.5 });
     const coneGeo = new THREE.ConeGeometry(0.28, 0.78, 8);
+    this.roadblockGeos.push(barrierGeo, stripeGeo, coneGeo);
+    this.roadblockMats.push(barrierMat, stripeMat, coneMat);
 
     for (const sx of [-4.2, 0, 4.2]) {
       const b = new THREE.Mesh(barrierGeo, barrierMat);
       b.position.set(sx, 0.55, 0);
       b.castShadow = true;
       this.roadblockGroup.add(b);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.24, 0.76), stripeMat);
+      const top = new THREE.Mesh(stripeGeo, stripeMat);
       top.position.set(sx, 0.88, 0);
       this.roadblockGroup.add(top);
     }
@@ -100,11 +110,15 @@ export class WantedSystem {
       cruiser.root.rotation.y = sx < 0 ? 1.15 : -1.15;
       cruiser.setSirenState?.(true, sx);
       this.roadblockGroup.add(cruiser.root);
+      this.roadblockRigs.push(cruiser);
     }
   }
 
   private createHelicopter(): PoliceHelicopter {
     const root = new THREE.Group();
+    const geos: THREE.BufferGeometry[] = [];
+    const mats: THREE.Material[] = [];
+
     const bodyMat = new THREE.MeshStandardMaterial({ color: '#14223b', metalness: 0.65, roughness: 0.28 });
     const stripeMat = new THREE.MeshStandardMaterial({ color: '#eceff4', roughness: 0.35 });
     const glassMat = new THREE.MeshStandardMaterial({ color: '#0c1826', metalness: 0.88, roughness: 0.1 });
@@ -114,30 +128,43 @@ export class WantedSystem {
       emissive: new THREE.Color('#ff1a2c'),
       emissiveIntensity: 3.5,
     });
+    mats.push(bodyMat, stripeMat, glassMat, rotorMat, beaconMat);
 
     // Fuselage cabin
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.65, 5.2), bodyMat);
+    const hullGeo = new THREE.BoxGeometry(2.1, 1.65, 5.2);
+    const noseGeo = new THREE.SphereGeometry(1.05, 12, 10);
+    const stripeGeo = new THREE.BoxGeometry(2.16, 0.34, 4.4);
+    const tailGeo = new THREE.BoxGeometry(0.55, 0.58, 5.6);
+    const finGeo = new THREE.BoxGeometry(0.22, 1.85, 1.15);
+    const skidGeo = new THREE.CylinderGeometry(0.08, 0.08, 4.4, 6);
+    const mastGeo = new THREE.CylinderGeometry(0.14, 0.18, 0.6, 8);
+    const bladeGeo = new THREE.BoxGeometry(10.5, 0.08, 0.38);
+    const tailRotorGeo = new THREE.BoxGeometry(0.08, 2.2, 0.22);
+    const beaconGeo = new THREE.SphereGeometry(0.24, 8, 8);
+    geos.push(hullGeo, noseGeo, stripeGeo, tailGeo, finGeo, skidGeo, mastGeo, bladeGeo, tailRotorGeo, beaconGeo);
+
+    const hull = new THREE.Mesh(hullGeo, bodyMat);
     hull.castShadow = true;
     root.add(hull);
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(1.05, 12, 10), glassMat);
+    const nose = new THREE.Mesh(noseGeo, glassMat);
     nose.scale.set(0.95, 0.78, 1.25);
     nose.position.set(0, -0.05, 2.5);
     root.add(nose);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.34, 4.4), stripeMat);
+    const stripe = new THREE.Mesh(stripeGeo, stripeMat);
     stripe.position.set(0, -0.15, 0.1);
     root.add(stripe);
 
     // Tail boom & vertical fin
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.58, 5.6), bodyMat);
+    const tail = new THREE.Mesh(tailGeo, bodyMat);
     tail.position.set(0, 0.22, -5.0);
     root.add(tail);
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.85, 1.15), bodyMat);
+    const fin = new THREE.Mesh(finGeo, bodyMat);
     fin.position.set(0, 0.82, -7.4);
     root.add(fin);
 
     // Landing skids
     for (const sx of [-1.05, 1.05]) {
-      const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.4, 6), rotorMat);
+      const skid = new THREE.Mesh(skidGeo, rotorMat);
       skid.rotation.x = Math.PI * 0.5;
       skid.position.set(sx, -1.25, 0.2);
       root.add(skid);
@@ -146,10 +173,10 @@ export class WantedSystem {
     // Spinning main rotor
     const mainRotor = new THREE.Group();
     mainRotor.position.set(0, 1.15, 0.2);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.6, 8), rotorMat);
+    const mast = new THREE.Mesh(mastGeo, rotorMat);
     mainRotor.add(mast);
     for (let i = 0; i < 2; i++) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.08, 0.38), rotorMat);
+      const blade = new THREE.Mesh(bladeGeo, rotorMat);
       blade.position.y = 0.26;
       blade.rotation.y = (i * Math.PI) / 2;
       mainRotor.add(blade);
@@ -157,11 +184,11 @@ export class WantedSystem {
     root.add(mainRotor);
 
     // Spinning tail rotor
-    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.2, 0.22), rotorMat);
+    const tailRotor = new THREE.Mesh(tailRotorGeo, rotorMat);
     tailRotor.position.set(0.28, 0.9, -7.4);
     root.add(tailRotor);
 
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), beaconMat);
+    const beacon = new THREE.Mesh(beaconGeo, beaconMat);
     beacon.position.set(0, 1.78, -7.4);
     root.add(beacon);
 
@@ -183,9 +210,29 @@ export class WantedSystem {
       searchLight,
       searchTarget,
       beaconMat,
+      geos,
+      mats,
       angle: 0,
       pos: new THREE.Vector3(-125, 34, -40),
     };
+  }
+
+  private disposeUnit(unit: PursuitUnit): void {
+    this.group.remove(unit.rig.root);
+    unit.contactShadow.geometry.dispose();
+    (unit.contactShadow.material as THREE.Material).dispose();
+    unit.rig.dispose();
+  }
+
+  private disposeHelicopter(): void {
+    if (!this.heli) return;
+    this.group.remove(this.heli.root);
+    this.group.remove(this.heli.searchTarget);
+    this.heli.searchLight.shadow.map?.dispose();
+    this.heli.searchLight.dispose();
+    for (const g of this.heli.geos) g.dispose();
+    for (const m of this.heli.mats) m.dispose();
+    this.heli = null;
   }
 
   private spawnUnit(id: string, playerPos: THREE.Vector3, index: number, isSwat: boolean): PursuitUnit {
@@ -222,8 +269,7 @@ export class WantedSystem {
     while (this.units.length > desired) {
       const removed = this.units.pop();
       if (removed) {
-        this.group.remove(removed.rig.root);
-        removed.rig.dispose();
+        this.disposeUnit(removed);
       }
     }
     while (this.units.length < desired) {
@@ -246,9 +292,7 @@ export class WantedSystem {
     if (this.stars >= 5 && !this.heli) {
       this.heli = this.createHelicopter();
     } else if (this.stars < 5 && this.heli) {
-      this.group.remove(this.heli.root);
-      this.group.remove(this.heli.searchTarget);
-      this.heli = null;
+      this.disposeHelicopter();
     }
   }
 
@@ -283,17 +327,12 @@ export class WantedSystem {
     while (this.units.length > 0) {
       const u = this.units.pop();
       if (u) {
-        this.group.remove(u.rig.root);
-        u.rig.dispose();
+        this.disposeUnit(u);
       }
     }
     this.roadblockActive = false;
     this.roadblockGroup.visible = false;
-    if (this.heli) {
-      this.group.remove(this.heli.root);
-      this.group.remove(this.heli.searchTarget);
-      this.heli = null;
-    }
+    this.disposeHelicopter();
   }
 
   setContactShadowsVisible(visible: boolean): void {
@@ -425,7 +464,8 @@ export class WantedSystem {
       const orbitR = 26;
       const hx = playerPos.x + Math.cos(this.heli.angle) * orbitR;
       const hz = playerPos.z + Math.sin(this.heli.angle) * orbitR;
-      this.heli.pos.lerp(new THREE.Vector3(hx, 32, hz), Math.min(1, dt * 2.2));
+      _tmpHeliTarget.set(hx, 32, hz);
+      this.heli.pos.lerp(_tmpHeliTarget, Math.min(1, dt * 2.2));
       this.heli.root.position.copy(this.heli.pos);
       this.heli.root.lookAt(playerPos.x, playerPos.y + 1, playerPos.z);
       this.heli.mainRotor.rotation.y += dt * 28;
@@ -455,6 +495,16 @@ export class WantedSystem {
 
   dispose(): void {
     this.clear();
+    for (const rig of this.roadblockRigs) {
+      this.roadblockGroup.remove(rig.root);
+      rig.dispose();
+    }
+    this.roadblockRigs.length = 0;
+    for (const g of this.roadblockGeos) g.dispose();
+    this.roadblockGeos.length = 0;
+    for (const m of this.roadblockMats) m.dispose();
+    this.roadblockMats.length = 0;
+    this.strobeLight.dispose();
     this.scene.remove(this.group);
   }
 }

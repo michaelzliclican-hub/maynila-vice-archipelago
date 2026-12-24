@@ -138,6 +138,15 @@ export class ShadowCascadeSystem {
   private readonly lastSunColor = new THREE.Color('#ffb468');
   private lastSunIntensity = 2.85;
 
+  // Per-cascade update throttling state (near=every frame, mid=every 2nd / >0.6m / dot<0.9999, far=every 4th / >2.0m / dot<0.9998)
+  private frameCounter = 0;
+  private forceFullUpdate = true;
+  private readonly lastMidPos = new THREE.Vector3();
+  private readonly lastFarPos = new THREE.Vector3();
+  private readonly lastSunDir = new THREE.Vector3(-0.85, 0.45, 0.25).normalize();
+  private readonly lastMidSunDir = new THREE.Vector3(-0.85, 0.45, 0.25).normalize();
+  private readonly lastFarSunDir = new THREE.Vector3(-0.85, 0.45, 0.25).normalize();
+
   // Reusable scratch vectors (zero per-frame heap allocations)
   private readonly tmpLightDir = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
@@ -164,6 +173,9 @@ export class ShadowCascadeSystem {
         light.name = `csm-sun-cascade-${i}`;
         light.castShadow = true;
         light.shadow.mapSize.set(spec.resolution, spec.resolution);
+        // Only the near cascade (index 0) auto-updates every frame; mid/far are driven by needsUpdate throttling.
+        light.shadow.autoUpdate = i === 0;
+        light.shadow.needsUpdate = true;
         this.applyCascadeParams(light, spec);
 
         this.scene.add(light);
@@ -186,6 +198,8 @@ export class ShadowCascadeSystem {
         this.applyCascadeParams(entry.light, spec);
       }
     }
+
+    this.forceFullUpdate = true;
 
     if (this.hasUpdated) {
       this.update(this.lastFocusPos, this.lastLightDir, this.lastSunColor, this.lastSunIntensity);
@@ -240,9 +254,36 @@ export class ShadowCascadeSystem {
     const projW = this.tmpFocus.dot(this.tmpLightDir);
 
     const safeIntensity = Math.max(0, sunIntensity);
+    this.frameCounter++;
+    const force = this.forceFullUpdate;
+    const cascadeCount = this.cascades.length;
 
-    for (let i = 0; i < this.cascades.length; i++) {
+    const shouldUpdateMid =
+      force ||
+      this.frameCounter % 2 === 0 ||
+      this.tmpFocus.distanceToSquared(this.lastMidPos) > 0.36 ||
+      this.tmpLightDir.dot(this.lastMidSunDir) < 0.9999;
+
+    const shouldUpdateFar =
+      force ||
+      this.frameCounter % 4 === 0 ||
+      this.tmpFocus.distanceToSquared(this.lastFarPos) > 4.0 ||
+      this.tmpLightDir.dot(this.lastFarSunDir) < 0.9998;
+
+    let updatedMid = false;
+    let updatedFar = false;
+
+    for (let i = 0; i < cascadeCount; i++) {
       const c = this.cascades[i];
+      // Keep color/intensity live every frame so exposure & cloud dimming never step
+      c.light.color.copy(sunColor);
+      c.light.intensity = safeIntensity * c.weight;
+
+      const isMid = cascadeCount === 3 && i === 1;
+      const isFar = cascadeCount >= 2 && i === cascadeCount - 1;
+      if (isMid && !shouldUpdateMid) continue;
+      if (isFar && !shouldUpdateFar) continue;
+
       const texelSize = (c.halfExtent * 2) / c.resolution;
       const snappedU = Math.round(projU / texelSize) * texelSize;
       const snappedV = Math.round(projV / texelSize) * texelSize;
@@ -259,9 +300,23 @@ export class ShadowCascadeSystem {
       c.light.position.copy(this.tmpSnapped).addScaledVector(this.tmpLightDir, c.lightDistance);
       c.light.updateMatrixWorld();
 
-      c.light.color.copy(sunColor);
-      c.light.intensity = safeIntensity * c.weight;
+      if (i > 0) {
+        c.light.shadow.needsUpdate = true;
+      }
+      if (isMid) updatedMid = true;
+      if (isFar) updatedFar = true;
     }
+
+    if (updatedMid) {
+      this.lastMidPos.copy(this.tmpFocus);
+      this.lastMidSunDir.copy(this.tmpLightDir);
+    }
+    if (updatedFar) {
+      this.lastFarPos.copy(this.tmpFocus);
+      this.lastFarSunDir.copy(this.tmpLightDir);
+    }
+    this.lastSunDir.copy(this.tmpLightDir);
+    this.forceFullUpdate = false;
   }
 
   getActiveCascadeCount(): number {
@@ -283,6 +338,7 @@ export class ShadowCascadeSystem {
     }
     this.cascades.length = 0;
     this.structureKey = '';
+    this.forceFullUpdate = true;
   }
 
   dispose(): void {

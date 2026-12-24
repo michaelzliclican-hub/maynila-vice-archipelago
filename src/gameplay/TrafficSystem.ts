@@ -203,6 +203,8 @@ export class TrafficSystem {
   dispose(): void {
     this.scene.remove(this.group);
     for (const a of this.agents) {
+      a.contactShadow.geometry.dispose();
+      (a.contactShadow.material as THREE.Material).dispose();
       a.rig.dispose();
     }
   }

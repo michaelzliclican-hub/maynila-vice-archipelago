@@ -667,7 +667,7 @@ export const TELEPORT_PRESETS: Array<{
     id: 'cbd',
     label: 'BGC / Makati CBD',
     district: 'cbd',
-    position: { x: 45, y: 1.2, z: -135 },
+    position: { x: 70, y: 1.2, z: -110 },
     yaw: -Math.PI * 0.25,
   },
   {

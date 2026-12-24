@@ -868,7 +868,7 @@ Return ONLY valid JSON with at most 8 commands from this strict allowlist:
 - {"type":"SET_RAIN_INTENSITY","rainIntensity":0..1}
 - {"type":"SET_TIME_OF_DAY","timeOfDay":0..24}
 - {"type":"TELEPORT_PLAYER","position":{"x":num,"y":num,"z":num},"yaw":num,"label":str}
-  Presets: Baywalk(-152,1.2,18), Sunset Pier(-188,1.6,4), BGC/Makati CBD(45,1.2,-135), Skyway Ramp(-30,1.2,-120), Old Town/Poblacion(20,1.2,24), Elevated Skyway(170,10.8,-120), Pasig Bridge(-30,2,-245), Port Yard(45,1.4,-335), Tropical Cove(-135,1.4,-330)
+  Presets: Baywalk(-152,1.2,18), Sunset Pier(-188,1.6,4), BGC/Makati CBD(70,1.2,-110), Skyway Ramp(-30,1.2,-120), Old Town/Poblacion(20,1.2,24), Elevated Skyway(170,10.8,-120), Pasig Bridge(-30,2,-245), Port Yard(45,1.4,-335), Tropical Cove(-135,1.4,-330)
 - {"type":"SPAWN_VEHICLE","vehicleType":"jeepney"|"tricycle"|"sportscar"|"police"}
 - {"type":"BOARD_BOAT","boatId":"boat-bangka-pier"|"boat-cove-speed"}
 - {"type":"SET_WANTED_LEVEL","stars":0|1|2|3|4|5}

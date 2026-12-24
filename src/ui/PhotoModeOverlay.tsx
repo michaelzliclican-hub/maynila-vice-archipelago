@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Aperture, Camera, Eye, EyeOff, X } from 'lucide-react';
 import type { PhotoFilter } from '@/engine/types';
 import { useGameStore } from '@/state/gameStore';
@@ -33,7 +34,7 @@ const FILTER_BACKDROP_STYLE: Record<PhotoFilter, { backdropFilter?: string; back
   },
 };
 
-export function PhotoModeOverlay() {
+export const PhotoModeOverlay = memo(function PhotoModeOverlay() {
   const photoMode = useGameStore((s) => s.photoMode);
   const dispatch = useGameStore((s) => s.dispatch);
 
@@ -106,6 +107,7 @@ export function PhotoModeOverlay() {
             type="button"
             data-testid="photo-show-hud"
             onClick={() => update({ hideHud: false })}
+            aria-label="Show Photo Mode HUD"
             className="pointer-events-auto hud-glass rounded-full px-3.5 py-1.5 text-[11px] font-bold text-white/85 hover:text-white hover:bg-white/15 border border-white/20 flex items-center gap-1.5 cursor-pointer transition shadow-xl opacity-75 hover:opacity-100"
           >
             <Eye className="w-3.5 h-3.5 text-amber-300" />
@@ -127,6 +129,8 @@ export function PhotoModeOverlay() {
                       key={opt.id}
                       type="button"
                       data-testid={`photo-filter-${opt.id}`}
+                      aria-label={`Apply ${opt.label} filter`}
+                      aria-pressed={active}
                       onClick={() => update({ filter: opt.id })}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
                         active
@@ -145,6 +149,7 @@ export function PhotoModeOverlay() {
                   type="button"
                   data-testid="photo-hide-hud"
                   onClick={() => update({ hideHud: true })}
+                  aria-label="Hide Photo Mode HUD"
                   className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-[11px] font-bold text-white/85 flex items-center gap-1.5 cursor-pointer transition"
                   title="Hide HUD"
                 >
@@ -156,6 +161,7 @@ export function PhotoModeOverlay() {
                   type="button"
                   data-testid="photo-capture-png"
                   onClick={() => dispatch({ type: 'TAKE_SCREENSHOT' })}
+                  aria-label="Capture screenshot as PNG"
                   className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition shadow-lg"
                 >
                   <Camera className="w-3.5 h-3.5" />
@@ -166,6 +172,7 @@ export function PhotoModeOverlay() {
                   type="button"
                   data-testid="photo-exit"
                   onClick={() => dispatch({ type: 'SET_PHOTO_MODE', active: false })}
+                  aria-label="Exit Photo Mode"
                   className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-rose-500/30 border border-white/15 hover:border-rose-400/50 text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer transition"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -199,6 +206,7 @@ export function PhotoModeOverlay() {
                 type="button"
                 role="switch"
                 aria-checked={photoMode.dofEnabled}
+                aria-label="Toggle Depth of Field bokeh"
                 data-testid="photo-dof-toggle"
                 onClick={() => update({ dofEnabled: !photoMode.dofEnabled })}
                 className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/12 flex items-center justify-between gap-2 cursor-pointer transition"
@@ -265,4 +273,4 @@ export function PhotoModeOverlay() {
       </div>
     </div>
   );
-}
+});

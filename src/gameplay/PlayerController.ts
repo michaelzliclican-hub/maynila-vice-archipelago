@@ -14,6 +14,11 @@ const NS_AVENUES: ReadonlyArray<{ x: number; halfWidth: number }> = [
 
 const EW_STREETS: ReadonlyArray<number> = [-210, -110, -10, 90, 190];
 
+const ORBIT_PITCH_MIN = -0.68;
+const ORBIT_PITCH_MAX = 1.15;
+const STUDIO_PITCH_LIMIT = 1.35;
+const CAMERA_GROUND_CLEARANCE = 0.55;
+
 export class PlayerController {
   public readonly mesh: THREE.Group;
   public readonly rig: ProtagonistRig;
@@ -44,6 +49,14 @@ export class PlayerController {
   public readonly studioPos = new THREE.Vector3(-168, 18, 48);
   private studioYaw = 0.95;
   private studioPitch = -0.26;
+
+  // Reusable scratch objects to eliminate per-frame allocations in hot camera/movement paths
+  private readonly tmpTargetPos = new THREE.Vector3();
+  private readonly tmpTargetLook = new THREE.Vector3();
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   private getGroundHeight(x: number, z: number): number {
     // Elevated Metro Skyway deck (x = 170, z = -195..135, deckY = 9.2) + south/north ramps
@@ -142,7 +155,9 @@ export class PlayerController {
 
   setOrbitAngles(yaw: number, pitch?: number, dist?: number): void {
     this.orbitYaw = yaw;
-    if (pitch !== undefined) this.orbitPitch = THREE.MathUtils.clamp(pitch, 0.02, 1.05);
+    if (pitch !== undefined) {
+      this.orbitPitch = THREE.MathUtils.clamp(pitch, ORBIT_PITCH_MIN, ORBIT_PITCH_MAX);
+    }
     if (dist !== undefined) this.orbitDist = THREE.MathUtils.clamp(dist, 2.2, 16);
   }
 
@@ -153,14 +168,12 @@ export class PlayerController {
   ): void {
     const vPos = v.getPosition();
     if (this.cameraPreset === 'hood') {
-      const hoodOff = new THREE.Vector3(
-        v.spec.hoodCameraOffset.x,
-        v.spec.hoodCameraOffset.y,
-        v.spec.hoodCameraOffset.z,
-      ).applyQuaternion(v.getQuaternion());
-      outPos.copy(vPos).add(hoodOff);
-      const lookAhead = new THREE.Vector3(0, 0, 18).applyQuaternion(v.getQuaternion());
-      outLook.copy(outPos).add(lookAhead);
+      this.tmpVecA
+        .set(v.spec.hoodCameraOffset.x, v.spec.hoodCameraOffset.y, v.spec.hoodCameraOffset.z)
+        .applyQuaternion(v.getQuaternion());
+      outPos.copy(vPos).add(this.tmpVecA);
+      this.tmpVecB.set(0, 0, 18).applyQuaternion(v.getQuaternion());
+      outLook.copy(outPos).add(this.tmpVecB);
       return;
     }
 
@@ -173,16 +186,19 @@ export class PlayerController {
 
     const camX = vPos.x - Math.sin(this.orbitYaw) * backDist;
     const camZ = vPos.z - Math.cos(this.orbitYaw) * backDist;
-    const minGroundY = this.getGroundHeight(camX, camZ) + 0.65;
+    const minGroundY = this.getGroundHeight(camX, camZ) + CAMERA_GROUND_CLEARANCE;
     outPos.set(camX, Math.max(minGroundY, vPos.y + baseHeight + pitchLift), camZ);
 
     // Look slightly ahead of the car so the glossy rear haunches sit in the lower-third
-    // while Roxas Baywalk, Manila Bay sunset, and the Makati/BGC skyline frame above
+    // while Roxas Baywalk, Manila Bay sunset, and the Makati/BGC skyline frame above;
+    // negative pitch smoothly tilts upward toward skyscrapers, Ferris wheel, and gulls.
     const lookAhead = v.type === 'jeepney' ? 2.8 : 2.5;
     const lookHeight = v.type === 'jeepney' ? 1.48 : 1.06;
+    const upwardTilt =
+      this.orbitPitch < 0 ? -Math.sin(this.orbitPitch) * (backDist + lookAhead) * 0.85 : 0;
     outLook.set(
       vPos.x + Math.sin(this.orbitYaw) * lookAhead,
-      vPos.y + lookHeight,
+      vPos.y + lookHeight + upwardTilt,
       vPos.z + Math.cos(this.orbitYaw) * lookAhead,
     );
   }
@@ -276,16 +292,16 @@ export class PlayerController {
         this.studioYaw -= mouse.dx * 0.0045;
         this.studioPitch = THREE.MathUtils.clamp(
           this.studioPitch - mouse.dy * 0.0045,
-          -1.35,
-          1.35,
+          -STUDIO_PITCH_LIMIT,
+          STUDIO_PITCH_LIMIT,
         );
       }
-      const rot = new THREE.Euler(this.studioPitch, this.studioYaw, 0, 'YXZ');
-      camera.quaternion.setFromEuler(rot);
+      this.tmpEuler.set(this.studioPitch, this.studioYaw, 0, 'YXZ');
+      camera.quaternion.setFromEuler(this.tmpEuler);
 
       const flySpeed = input.isDown('ShiftLeft') || input.isDown('ShiftRight') ? 85 : 36;
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+      const forward = this.tmpVecA.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      const right = this.tmpVecB.set(1, 0, 0).applyQuaternion(camera.quaternion);
 
       if (input.isDown('KeyW') || input.isDown('ArrowUp')) this.studioPos.addScaledVector(forward, flySpeed * dt);
       if (input.isDown('KeyS') || input.isDown('ArrowDown')) this.studioPos.addScaledVector(forward, -flySpeed * dt);
@@ -303,7 +319,11 @@ export class PlayerController {
 
     if (mouse.isLooking) {
       this.orbitYaw -= mouse.dx * 0.0042;
-      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + mouse.dy * 0.0032, 0.02, 1.05);
+      this.orbitPitch = THREE.MathUtils.clamp(
+        this.orbitPitch + mouse.dy * 0.0032,
+        ORBIT_PITCH_MIN,
+        ORBIT_PITCH_MAX,
+      );
     }
     if (mouse.wheel !== 0) {
       this.orbitDist = THREE.MathUtils.clamp(this.orbitDist + mouse.wheel * 0.005, 2.2, 16);
@@ -352,20 +372,26 @@ export class PlayerController {
         this.orbitYaw += diff * Math.min(1, dt * 3.8);
       }
 
-      const targetPos = new THREE.Vector3();
-      const targetLook = new THREE.Vector3();
-      this.computeVehicleChaseTargets(v, targetPos, targetLook);
+      this.computeVehicleChaseTargets(v, this.tmpTargetPos, this.tmpTargetLook);
 
       const speedFov = 50 + Math.min(8, v.getSpeedKmh() * 0.065);
       if (this.snapCameraNextFrame || this.cameraPreset === 'hood') {
-        this.camCurrentPos.copy(targetPos);
-        this.camCurrentLook.copy(targetLook);
+        this.camCurrentPos.copy(this.tmpTargetPos);
+        this.camCurrentLook.copy(this.tmpTargetLook);
         camera.fov = speedFov;
         this.snapCameraNextFrame = false;
       } else {
-        this.camCurrentPos.lerp(targetPos, Math.min(1, dt * 8.0));
-        this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 11.5));
+        this.camCurrentPos.lerp(this.tmpTargetPos, Math.min(1, dt * 8.0));
+        this.camCurrentLook.lerp(this.tmpTargetLook, Math.min(1, dt * 11.5));
         camera.fov = THREE.MathUtils.lerp(camera.fov, speedFov, dt * 5.5);
+      }
+
+      if (this.cameraPreset !== 'hood') {
+        const minVehicleCamY =
+          this.getGroundHeight(this.camCurrentPos.x, this.camCurrentPos.z) + CAMERA_GROUND_CLEARANCE;
+        if (this.camCurrentPos.y < minVehicleCamY) {
+          this.camCurrentPos.y = minVehicleCamY;
+        }
       }
 
       camera.updateProjectionMatrix();
@@ -395,8 +421,8 @@ export class PlayerController {
 
     let turnRate = 0;
     if (moving) {
-      const camFwd = new THREE.Vector3(Math.sin(this.orbitYaw), 0, Math.cos(this.orbitYaw));
-      const camRight = new THREE.Vector3(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
+      const camFwd = this.tmpVecA.set(Math.sin(this.orbitYaw), 0, Math.cos(this.orbitYaw));
+      const camRight = this.tmpVecB.set(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
       this.moveDir.copy(camFwd).multiplyScalar(moveFwd).addScaledVector(camRight, moveRight).normalize();
 
       const targetYaw = Math.atan2(this.moveDir.x, this.moveDir.z);
@@ -467,22 +493,31 @@ export class PlayerController {
     }
     this.nearbyVehicle = nearest;
 
-    // Classic GTA 5/6 over-the-shoulder framing with slight horizontal offset
-    const rightVec = new THREE.Vector3(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
+    // Classic GTA 5/6 over-the-shoulder framing with slight horizontal offset.
+    // Negative orbitPitch clamps camera above surface ground/water while lifting
+    // the look target smoothly so upward shots frame the Maynila Eye, CBD towers, & gulls.
+    const rightVec = this.tmpRight.set(-Math.cos(this.orbitYaw), 0, Math.sin(this.orbitYaw));
     const shoulderOff = this.cameraPreset === 'orbit' ? 0 : 0.45;
     const distScale = this.cameraPreset === 'far' ? 1.55 : this.cameraPreset === 'hood' ? 0.55 : 1.0;
     const dist = this.orbitDist * distScale;
 
-    const targetLook = new THREE.Vector3(
+    const cosPitch = Math.cos(this.orbitPitch);
+    const sinPitch = Math.sin(this.orbitPitch);
+    const camX =
+      this.position.x - Math.sin(this.orbitYaw) * cosPitch * dist + rightVec.x * shoulderOff;
+    const camZ =
+      this.position.z - Math.cos(this.orbitYaw) * cosPitch * dist + rightVec.z * shoulderOff;
+    const rawCamY = this.position.y + 1.48 + sinPitch * dist;
+    const minCamY = this.getGroundHeight(camX, camZ) + CAMERA_GROUND_CLEARANCE;
+    const camY = Math.max(minCamY, rawCamY);
+    const groundClampDeficit = Math.max(0, minCamY - rawCamY);
+
+    const targetLook = this.tmpTargetLook.set(
       this.position.x + rightVec.x * shoulderOff,
-      this.position.y + 1.38,
+      this.position.y + 1.38 + groundClampDeficit,
       this.position.z + rightVec.z * shoulderOff,
     );
-    const camPos = new THREE.Vector3(
-      this.position.x - Math.sin(this.orbitYaw) * Math.cos(this.orbitPitch) * dist + rightVec.x * shoulderOff,
-      this.position.y + 1.48 + Math.sin(this.orbitPitch) * dist,
-      this.position.z - Math.cos(this.orbitYaw) * Math.cos(this.orbitPitch) * dist + rightVec.z * shoulderOff,
-    );
+    const camPos = this.tmpTargetPos.set(camX, camY, camZ);
     if (this.snapCameraNextFrame) {
       this.camCurrentPos.copy(camPos);
       this.camCurrentLook.copy(targetLook);
@@ -492,6 +527,12 @@ export class PlayerController {
       this.camCurrentPos.lerp(camPos, Math.min(1, dt * 9.5));
       this.camCurrentLook.lerp(targetLook, Math.min(1, dt * 12));
       camera.fov = THREE.MathUtils.lerp(camera.fov, sprint && moving ? 58 : 50, dt * 6);
+    }
+
+    const minLerpedCamY =
+      this.getGroundHeight(this.camCurrentPos.x, this.camCurrentPos.z) + CAMERA_GROUND_CLEARANCE;
+    if (this.camCurrentPos.y < minLerpedCamY) {
+      this.camCurrentPos.y = minLerpedCamY;
     }
     camera.updateProjectionMatrix();
     camera.position.copy(this.camCurrentPos);

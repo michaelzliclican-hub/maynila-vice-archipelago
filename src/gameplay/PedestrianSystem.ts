@@ -455,6 +455,10 @@ export class PedestrianSystem {
 
   dispose(): void {
     this.scene.remove(this.group);
+    for (const a of this.agents) {
+      a.contactShadow.geometry.dispose();
+      (a.contactShadow.material as THREE.Material).dispose();
+    }
     for (const g of this.sharedGeos) g.dispose();
     for (const m of this.sharedMats) m.dispose();
   }

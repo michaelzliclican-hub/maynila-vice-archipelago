@@ -1,12 +1,47 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
+import type { DistrictId } from '@/engine/types';
 import { useGameStore } from '@/state/gameStore';
 
 const NS_AVENUES = [-130, -30, 70, 170];
 const EW_STREETS = [-210, -110, -10, 90, 190];
 const SHORE_X = -175;
+const MINIMAP_SIZE = 188;
+const IDLE_REDRAW_MS = 180;
 
-export function Minimap() {
+interface MinimapDrawSnapshot {
+  px: number;
+  pz: number;
+  yaw: number;
+  district: DistrictId;
+  wantedStars: number;
+  dpr: number;
+  totalBlips: number;
+  blipSignature: number;
+  time: number;
+}
+
+function hashBlips(
+  list: ReadonlyArray<{ x: number; z: number; yaw?: number; kind?: string }>,
+  seed: number,
+): number {
+  let h = Math.imul(seed ^ list.length, 0x9e3779b1);
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    h = Math.imul(h ^ Math.round(b.x * 10), 0x85ebca6b);
+    h = Math.imul(h ^ Math.round(b.z * 10), 0xc2b2ae35);
+    if (b.yaw !== undefined) {
+      h = Math.imul(h ^ Math.round(b.yaw * 100), 0x27d4eb2f);
+    }
+    if (b.kind !== undefined) {
+      h = Math.imul(h ^ b.kind.length ^ b.kind.charCodeAt(0), 0x165667b1);
+    }
+  }
+  return h | 0;
+}
+
+export const Minimap = memo(function Minimap() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastDrawRef = useRef<MinimapDrawSnapshot | null>(null);
   const playerPos = useGameStore((s) => s.playerPos);
   const playerYaw = useGameStore((s) => s.playerYaw);
   const vehicleBlips = useGameStore((s) => s.vehicleBlips);
@@ -25,11 +60,66 @@ export function Minimap() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const size = 188;
+    const size = MINIMAP_SIZE;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (canvas.width !== size * dpr) {
-      canvas.width = size * dpr;
-      canvas.height = size * dpr;
+    const totalBlips =
+      vehicleBlips.length +
+      trafficBlips.length +
+      policeBlips.length +
+      missionBlips.length +
+      boatBlips.length +
+      repairBayBlips.length +
+      buoyBlips.length;
+    const blipSignature = hashBlips(
+      buoyBlips,
+      hashBlips(
+        repairBayBlips,
+        hashBlips(
+          boatBlips,
+          hashBlips(
+            missionBlips,
+            hashBlips(
+              policeBlips,
+              hashBlips(trafficBlips, hashBlips(vehicleBlips, 0x12345678)),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const now = performance.now();
+    const prev = lastDrawRef.current;
+    const unchanged =
+      prev !== null &&
+      prev.dpr === dpr &&
+      prev.district === district &&
+      prev.wantedStars === wanted.stars &&
+      prev.totalBlips === totalBlips &&
+      prev.blipSignature === blipSignature &&
+      Math.abs(prev.px - playerPos.x) < 0.08 &&
+      Math.abs(prev.pz - playerPos.z) < 0.08 &&
+      Math.abs(prev.yaw - playerYaw) < 0.004;
+
+    if (unchanged && now - prev.time < IDLE_REDRAW_MS) {
+      return;
+    }
+
+    lastDrawRef.current = {
+      px: playerPos.x,
+      pz: playerPos.z,
+      yaw: playerYaw,
+      district,
+      wantedStars: wanted.stars,
+      dpr,
+      totalBlips,
+      blipSignature,
+      time: now,
+    };
+
+    const targetSize = Math.round(size * dpr);
+    if (prev === null || prev.dpr !== dpr || canvas.width !== targetSize || canvas.height !== targetSize) {
+      canvas.width = targetSize;
+      canvas.height = targetSize;
     }
 
     ctx.save();
@@ -346,4 +436,4 @@ export function Minimap() {
       </div>
     </div>
   );
-}
+});

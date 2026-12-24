@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
   Aperture,
@@ -75,6 +75,27 @@ const TUNING_ROWS: Array<{
   { stat: 'engineLevel', label: 'Engine Power', sublabel: 'Top speed & acceleration' },
   { stat: 'gripLevel', label: 'Grip & Brakes', sublabel: 'Cornering & stopping force' },
   { stat: 'boostLevel', label: 'Drift Boost', sublabel: 'Slide exit surge & combo pace' },
+];
+
+const PRESET_OPTIONS: Array<{ id: GraphicsPreset; label: string; spec: string }> = [
+  { id: 'low', label: 'Low', spec: '1024px • 1-CSM' },
+  { id: 'medium', label: 'Medium', spec: '2048px • 2-CSM' },
+  { id: 'high', label: 'High', spec: '2048px • 3-CSM' },
+  { id: 'ultra', label: 'Ultra-Max', spec: '4096px • TRAA' },
+];
+
+const WEATHER_OPTIONS: Array<{ id: WeatherPreset; label: string; icon: typeof Sun }> = [
+  { id: 'sunny', label: 'Tropical Sun', icon: Sun },
+  { id: 'sunset', label: 'Manila Sunset', icon: Sunset },
+  { id: 'monsoon', label: 'Monsoon Storm', icon: CloudRain },
+  { id: 'night_neon', label: 'Neon Night', icon: Moon },
+];
+
+const VEHICLE_BUTTONS: Array<{ type: VehicleType; label: string; desc: string; color: string }> = [
+  { type: 'jeepney', label: 'Ornate Jeepney', desc: 'Chrome nose & livery', color: 'from-rose-500 to-amber-500' },
+  { type: 'tricycle', label: 'TODA Tricycle', desc: 'Sidecar city cruiser', color: 'from-sky-500 to-cyan-400' },
+  { type: 'sportscar', label: 'Coastal GT', desc: 'High-speed Baywalk drift', color: 'from-fuchsia-500 to-rose-500' },
+  { type: 'police', label: 'PNP Patrol Cruiser', desc: 'Bullbar & flashing LED bar', color: 'from-blue-600 to-red-500' },
 ];
 
 function getTuningUpgradeCost(level: 1 | 2 | 3): number | null {
@@ -189,39 +210,28 @@ export function WorldStudioDrawer() {
     }
   }, [tab, activeVehicleType]);
 
-  if (!studioOpen) return null;
+  const garageEntry = useMemo(
+    () => garage.byType[selectedGarageVehicle],
+    [garage.byType, selectedGarageVehicle],
+  );
 
-  const garageEntry = garage.byType[selectedGarageVehicle];
+  const selectedPaintLabel = useMemo(
+    () => PAINT_OPTIONS.find((p) => p.id === garageEntry.look.paintId)?.label ?? 'Stock',
+    [garageEntry.look.paintId],
+  );
+
+  const isCustomModified = useMemo(() => {
+    const basePreset = GRAPHICS_PRESETS[graphics.preset];
+    return (Object.keys(basePreset) as Array<keyof GraphicsSettings>).some(
+      (k) => graphics[k] !== basePreset[k],
+    );
+  }, [graphics]);
+
+  if (!studioOpen) return null;
 
   const updateGraphics = (partial: Partial<GraphicsSettings>) => {
     dispatch({ type: 'SET_GRAPHICS_SETTINGS', settings: partial });
   };
-
-  const presetOptions: Array<{ id: GraphicsPreset; label: string; spec: string }> = [
-    { id: 'low', label: 'Low', spec: '1024px • 1-CSM' },
-    { id: 'medium', label: 'Medium', spec: '2048px • 2-CSM' },
-    { id: 'high', label: 'High', spec: '2048px • 3-CSM' },
-    { id: 'ultra', label: 'Ultra-Max', spec: '4096px • TRAA' },
-  ];
-
-  const basePreset = GRAPHICS_PRESETS[graphics.preset];
-  const isCustomModified = (Object.keys(basePreset) as Array<keyof GraphicsSettings>).some(
-    (k) => graphics[k] !== basePreset[k],
-  );
-
-  const weatherOptions: Array<{ id: WeatherPreset; label: string; icon: typeof Sun }> = [
-    { id: 'sunny', label: 'Tropical Sun', icon: Sun },
-    { id: 'sunset', label: 'Manila Sunset', icon: Sunset },
-    { id: 'monsoon', label: 'Monsoon Storm', icon: CloudRain },
-    { id: 'night_neon', label: 'Neon Night', icon: Moon },
-  ];
-
-  const vehicleButtons: Array<{ type: VehicleType; label: string; desc: string; color: string }> = [
-    { type: 'jeepney', label: 'Ornate Jeepney', desc: 'Chrome nose & livery', color: 'from-rose-500 to-amber-500' },
-    { type: 'tricycle', label: 'TODA Tricycle', desc: 'Sidecar city cruiser', color: 'from-sky-500 to-cyan-400' },
-    { type: 'sportscar', label: 'Coastal GT', desc: 'High-speed Baywalk drift', color: 'from-fuchsia-500 to-rose-500' },
-    { type: 'police', label: 'PNP Patrol Cruiser', desc: 'Bullbar & flashing LED bar', color: 'from-blue-600 to-red-500' },
-  ];
 
   const handleExportDownload = () => {
     if (!getSnapshot) return;
@@ -337,6 +347,7 @@ export function WorldStudioDrawer() {
         <button
           type="button"
           onClick={() => setStudioOpen(false)}
+          aria-label="Close Live World Studio"
           className="p-1.5 rounded-lg hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -348,6 +359,7 @@ export function WorldStudioDrawer() {
         <button
           type="button"
           onClick={() => dispatch({ type: 'SET_GAME_MODE', mode: gameMode === 'play' ? 'studio' : 'play' })}
+          aria-label={gameMode === 'studio' ? 'Switch to Play Camera' : 'Switch to Studio Free-Fly Camera'}
           className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition border ${
             gameMode === 'studio'
               ? 'bg-sky-500 border-sky-300 text-slate-950'
@@ -363,6 +375,7 @@ export function WorldStudioDrawer() {
           onClick={() => dispatch({ type: 'SET_SIM_PAUSED', paused: !simPaused })}
           className="py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-white/8 border border-white/10 hover:bg-white/15 flex items-center gap-1 cursor-pointer"
           title="Pause/Resume Simulation"
+          aria-label={simPaused ? 'Resume simulation' : 'Pause simulation'}
         >
           {simPaused ? <Play className="w-3.5 h-3.5 text-emerald-300" /> : <Pause className="w-3.5 h-3.5 text-amber-300" />}
         </button>
@@ -372,6 +385,7 @@ export function WorldStudioDrawer() {
           onClick={undo}
           className="py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-white/8 border border-white/10 hover:bg-white/15 cursor-pointer"
           title="Undo Last Command"
+          aria-label="Undo last command"
         >
           <Undo2 className="w-3.5 h-3.5" />
         </button>
@@ -381,6 +395,7 @@ export function WorldStudioDrawer() {
           onClick={() => dispatch({ type: 'RESET_WORLD' })}
           className="py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-rose-500/20 border border-rose-400/30 hover:bg-rose-500/35 text-rose-200 cursor-pointer"
           title="Reset World"
+          aria-label="Reset world"
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
@@ -422,7 +437,7 @@ export function WorldStudioDrawer() {
                 Weather Presets
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {weatherOptions.map((opt) => {
+                {WEATHER_OPTIONS.map((opt) => {
                   const Icon = opt.icon;
                   const active = weather === opt.id;
                   return (
@@ -621,7 +636,7 @@ export function WorldStudioDrawer() {
                 )}
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                {presetOptions.map((opt) => {
+                {PRESET_OPTIONS.map((opt) => {
                   const active = graphics.preset === opt.id;
                   return (
                     <button
@@ -1000,7 +1015,7 @@ export function WorldStudioDrawer() {
               <div className="flex items-center justify-between text-[10px] font-black tracking-widest uppercase text-white/60">
                 <span>Paint Color</span>
                 <span className="text-amber-300 font-semibold normal-case">
-                  {PAINT_OPTIONS.find((p) => p.id === garageEntry.look.paintId)?.label ?? 'Stock'}
+                  {selectedPaintLabel}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -1245,7 +1260,7 @@ export function WorldStudioDrawer() {
               <div className="text-[10px] font-black tracking-widest uppercase text-white/60">
                 Spawn Philippine Vehicle
               </div>
-              {vehicleButtons.map((vb) => (
+              {VEHICLE_BUTTONS.map((vb) => (
                 <button
                   key={vb.type}
                   type="button"

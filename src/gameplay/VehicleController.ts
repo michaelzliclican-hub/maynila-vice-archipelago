@@ -77,6 +77,7 @@ const _tmpQuat = new THREE.Quaternion();
 const _tmpRollQuat = new THREE.Quaternion();
 const _tmpFwd = new THREE.Vector3();
 const _tmpRight = new THREE.Vector3();
+const _tmpUp = new THREE.Vector3();
 const _tmpEmitPos = new THREE.Vector3();
 const _tmpLocal = new THREE.Vector3();
 const _tmpColor = new THREE.Color();
@@ -223,6 +224,7 @@ export class DrivableVehicle {
     this.rig = createVehicleRig(params.type, params.textures, this.colorIndex, {
       enableSpotLights: true,
     });
+    this.updateHeadlightShadowState();
     this.rig.root.position.set(params.position.x, params.position.y, params.position.z);
     this.rig.root.quaternion.copy(q);
     params.scene.add(this.rig.root);
@@ -442,15 +444,13 @@ export class DrivableVehicle {
   private updateHeadlightShadowState(): void {
     const spots = this.rig.headlightSpots;
     if (!spots || spots.length === 0) return;
-    const shouldCast =
-      this.headlightShadowsEnabled &&
-      this.lastIsPlayerDriven &&
-      (this.lastNightFactor > 0.38 || this.lastRainIntensity >= 0.35);
 
+    // Keep SpotLight.castShadow stable across vehicle enter/exit & weather transitions so
+    // three@0.176.0 WebGPURenderer cached shadow bindings never invalidate mid-frame.
+    // sp.intensity cleanly gates the beam to 0 when parked/exited/daytime; sp.visible stays true.
     for (let i = 0; i < spots.length; i++) {
       const sp = spots[i];
-      // Strictly ONLY the primary SpotLight (index 0) on the active player-driven vehicle casts shadows
-      sp.castShadow = i === 0 && shouldCast && sp.visible && sp.intensity > 0.5;
+      sp.castShadow = i === 0 && this.headlightShadowsEnabled && this.id === 'hero-sportscar';
     }
   }
 
@@ -465,14 +465,18 @@ export class DrivableVehicle {
   }
 
   getYaw(): number {
-    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(this.getQuaternion());
-    return Math.atan2(fwd.x, fwd.z);
+    const r = this.body.rotation();
+    _tmpQuat.set(r.x, r.y, r.z, r.w);
+    _tmpFwd.set(0, 0, 1).applyQuaternion(_tmpQuat);
+    return Math.atan2(_tmpFwd.x, _tmpFwd.z);
   }
 
   getSpeedMs(): number {
     const v = this.body.linvel();
-    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(this.getQuaternion());
-    return v.x * fwd.x + v.y * fwd.y + v.z * fwd.z;
+    const r = this.body.rotation();
+    _tmpQuat.set(r.x, r.y, r.z, r.w);
+    _tmpFwd.set(0, 0, 1).applyQuaternion(_tmpQuat);
+    return v.x * _tmpFwd.x + v.y * _tmpFwd.y + v.z * _tmpFwd.z;
   }
 
   getSpeedKmh(): number {
@@ -480,16 +484,18 @@ export class DrivableVehicle {
   }
 
   isFlipped(): boolean {
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.getQuaternion());
-    return up.y < 0.35;
+    const r = this.body.rotation();
+    _tmpQuat.set(r.x, r.y, r.z, r.w);
+    _tmpUp.set(0, 1, 0).applyQuaternion(_tmpQuat);
+    return _tmpUp.y < 0.35;
   }
 
   recoverUpright(): void {
     const pos = this.body.translation();
     const yaw = this.getYaw();
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    _tmpQuat.setFromAxisAngle(_tmpUp.set(0, 1, 0), yaw);
     this.body.setTranslation({ x: pos.x, y: Math.max(pos.y + 1.4, 2.0), z: pos.z }, true);
-    this.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+    this.body.setRotation({ x: _tmpQuat.x, y: _tmpQuat.y, z: _tmpQuat.z, w: _tmpQuat.w }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.hasPrevStepState = false;
@@ -552,7 +558,8 @@ export class DrivableVehicle {
     }
 
     const baseGripFriction = this.spec.frictionSlip * this.tuningMults.gripMult;
-    this.spec.wheels.forEach((w, idx) => {
+    for (let idx = 0; idx < this.spec.wheels.length; idx++) {
+      const w = this.spec.wheels[idx];
       this.controller.setWheelSteering(idx, w.isFront ? this.currentSteer : 0);
       this.controller.setWheelEngineForce(idx, w.isDriven ? engineForce : 0);
 
@@ -564,7 +571,7 @@ export class DrivableVehicle {
         this.controller.setWheelFrictionSlip(idx, baseGripFriction);
       }
       this.controller.setWheelBrake(idx, wBrake);
-    });
+    }
 
     this.controller.updateVehicle(dt);
 
@@ -721,7 +728,7 @@ export class DrivableVehicle {
     endScale: number,
     peakOpacity: number,
     maxAge: number,
-    colorHex: string,
+    color: THREE.Color,
     gravity: number,
     drag: number,
   ): void {
@@ -751,7 +758,7 @@ export class DrivableVehicle {
     chosen.gravity = gravity;
     chosen.drag = drag;
 
-    chosen.mat.color.set(colorHex);
+    chosen.mat.color.copy(color);
     chosen.mat.opacity = 0;
     chosen.mat.rotation = this.nextFxRand() * Math.PI * 2;
     chosen.sprite.position.copy(pos);
@@ -814,7 +821,6 @@ export class DrivableVehicle {
       // Subtly dim mist tint at night so it stays photographic under headlights/streetlamps
       const nightDim = 1 - this.lastNightFactor * 0.3;
       _tmpColor.setRGB(0.79 * nightDim, 0.84 * nightDim, 0.9 * nightDim);
-      const sprayHex = `#${_tmpColor.getHexString()}`;
 
       const rearWheels = this.rearWheels;
       let emitted = 0;
@@ -854,7 +860,7 @@ export class DrivableVehicle {
           endScale,
           peakOpacity,
           maxAge,
-          sprayHex,
+          _tmpColor,
           3.1,
           2.7,
         );
@@ -876,7 +882,6 @@ export class DrivableVehicle {
 
       const nightDim = 1 - this.lastNightFactor * 0.26;
       _tmpColor.setRGB(0.76 * nightDim, 0.74 * nightDim, 0.71 * nightDim);
-      const exhaustHex = `#${_tmpColor.getHexString()}`;
 
       let emitted = 0;
       while (this.exhaustEmitAccum >= 1 && emitted < 2) {
@@ -913,7 +918,7 @@ export class DrivableVehicle {
           endScale,
           peakOpacity,
           maxAge,
-          exhaustHex,
+          _tmpColor,
           -0.35, // slight warm buoyancy
           3.4,
         );
@@ -973,15 +978,16 @@ export class DrivableVehicle {
 
     this.wheelSpin += (speedMs / Math.max(0.1, this.spec.wheelRadius)) * dt;
 
-    this.spec.wheels.forEach((w, idx) => {
+    for (let idx = 0; idx < this.spec.wheels.length; idx++) {
+      const w = this.spec.wheels[idx];
       const mesh = this.rig.wheels[idx];
-      if (!mesh) return;
+      if (!mesh) continue;
       const susp = this.controller.wheelSuspensionLength(idx) ?? this.spec.suspensionRestLength * 0.6;
       // Keep tricycle sidecar/rear wheel visually balanced cleanly
       const visualX = this.type === 'tricycle' && idx === 0 ? -0.56 : this.type === 'tricycle' && idx === 2 ? -0.56 : w.x;
       mesh.position.set(visualX, w.y - susp + this.spec.wheelRadius * 0.48, w.z);
       mesh.rotation.set(this.wheelSpin, w.isFront ? this.currentSteer : 0, 0, 'YXZ');
-    });
+    }
 
     // Keep horizontal ground-hugging contact AO decal flush right above road surface (~0.105)
     let rampContactY = -Infinity;

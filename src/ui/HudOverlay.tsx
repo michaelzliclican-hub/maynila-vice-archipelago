@@ -127,7 +127,17 @@ export function HudOverlay() {
               >
                 {rendererBackend}
               </span>
-              <span className="tabular-nums text-white/75 text-[11px]">{fps} FPS</span>
+              <span
+                className={`tabular-nums text-[11px] font-bold transition-colors duration-300 ${
+                  fps >= 45
+                    ? 'text-emerald-300'
+                    : fps >= 24
+                      ? 'text-amber-300'
+                      : 'text-rose-300'
+                }`}
+              >
+                {fps} FPS
+              </span>
             </div>
 
             <button
@@ -135,6 +145,7 @@ export function HudOverlay() {
               onClick={() => dispatch({ type: 'SET_MUTED', muted: !muted })}
               className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
               title={muted ? 'Unmute Audio' : 'Mute Audio'}
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             >
               {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-white" />}
             </button>
@@ -144,6 +155,7 @@ export function HudOverlay() {
               onClick={() => dispatch({ type: 'CYCLE_CAMERA' })}
               className="hud-glass rounded-xl px-2.5 py-2 hover:bg-white/15 transition flex items-center gap-1.5 text-[11px] font-bold uppercase cursor-pointer"
               title="Cycle Camera (C)"
+              aria-label={`Cycle camera angle (current: ${cameraPreset})`}
             >
               <Camera className="w-4 h-4 text-sky-300" />
               <span className="hidden sm:inline">{cameraPreset}</span>
@@ -155,6 +167,7 @@ export function HudOverlay() {
               onClick={() => dispatch({ type: 'SET_PHOTO_MODE', active: true })}
               className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
               title="Photo Mode (P)"
+              aria-label="Enter Photo Mode"
             >
               <Aperture className="w-4 h-4 text-amber-300" />
             </button>
@@ -164,6 +177,7 @@ export function HudOverlay() {
               onClick={() => setShowHelp((v) => !v)}
               className="hud-glass rounded-xl p-2 hover:bg-white/15 transition cursor-pointer"
               title="Controls"
+              aria-label={showHelp ? 'Hide controls help' : 'Show controls help'}
             >
               <HelpCircle className="w-4 h-4 text-white/85" />
             </button>
@@ -177,6 +191,7 @@ export function HudOverlay() {
                   : 'hud-glass text-white hover:bg-white/15 border-white/20'
               }`}
               title="Toggle Live World Studio (F1)"
+              aria-label={studioOpen ? 'Close Live World Studio' : 'Open Live World Studio'}
             >
               <SlidersHorizontal className="w-4 h-4" />
               <span>Studio (F1)</span>

@@ -142,6 +142,12 @@ export class MaynilaEngine {
   private boatOrbitYaw = 0;
   private readonly boatCamPos = new THREE.Vector3();
   private readonly boatCamLook = new THREE.Vector3();
+  private readonly tmpBoatTargetPos = new THREE.Vector3();
+  private readonly tmpBoatTargetLook = new THREE.Vector3();
+  private readonly tmpCloudOffset = { x: 0, z: 0 };
+  private wantedGroup: THREE.Object3D | null = null;
+  private missionGroup: THREE.Object3D | null = null;
+  private readonly normalizedGeometries = new WeakSet<THREE.BufferGeometry>();
   private skidAccum = 0;
   private driftPuffAccum = 0;
   private hoodSteamAccum = 0;
@@ -279,14 +285,19 @@ export class MaynilaEngine {
     this.traffic = new TrafficSystem(this.scene, this.layout, this.textures, 18);
     this.pedestrians = new PedestrianSystem(this.scene, this.layout, 36);
     this.props = new DestructiblePropsSystem(this.scene, this.layout);
+    const beforeWantedCount = this.scene.children.length;
     this.wanted = new WantedSystem(this.scene, this.textures);
+    this.wantedGroup =
+      this.scene.children.length > beforeWantedCount
+        ? this.scene.children[this.scene.children.length - 1]
+        : null;
     this.missions = new MissionSystem(this.scene);
+    this.missionGroup = this.scene.getObjectByName('mission-beacons') ?? null;
     this.boats = new BoatController(this.scene, DEFAULT_BOAT_SPECS);
     this.surfaceFx = new SurfaceFxSystem(this.scene);
     this.ambientProps = new AmbientPropsSystem(this.scene, this.layout);
     this.coastalLife = new CoastalLifeSystem(this.scene);
     this.stunts = new StuntComboSystem(this.scene);
-    this.ensureSceneGeometryNormals();
     this.applyEntityGraphicsSettings();
 
     this.input = new InputManager(this.canvas, {
@@ -405,6 +416,24 @@ export class MaynilaEngine {
       },
       dispatch: (cmd: EngineCommand) => commandBus.dispatch(cmd),
       exportSnapshot: () => this.exportSnapshot(),
+      getPerfStats: () => {
+        const info = this.renderer.info as
+          | {
+              render?: { drawCalls?: number; calls?: number; triangles?: number };
+              memory?: { geometries?: number; textures?: number };
+            }
+          | undefined;
+        const render = info?.render;
+        const memory = info?.memory;
+        return {
+          fps: this.currentFps,
+          backend: this.rendererBackend,
+          drawCalls: render?.drawCalls ?? render?.calls ?? 0,
+          triangles: render?.triangles ?? 0,
+          geometries: memory?.geometries ?? 0,
+          textures: memory?.textures ?? 0,
+        };
+      },
       layout: this.layout,
     };
 
@@ -514,12 +543,11 @@ export class MaynilaEngine {
     }
   }
 
-  private ensureSceneGeometryNormals(): void {
-    const visited = new Set<THREE.BufferGeometry>();
-    this.scene.traverse((obj) => {
+  private ensureObjectNormals(root: THREE.Object3D): void {
+    root.traverse((obj) => {
       const geom = (obj as { geometry?: THREE.BufferGeometry }).geometry;
-      if (!geom || !geom.isBufferGeometry || visited.has(geom)) return;
-      visited.add(geom);
+      if (!geom || !geom.isBufferGeometry || this.normalizedGeometries.has(geom)) return;
+      this.normalizedGeometries.add(geom);
       if (!geom.hasAttribute('normal')) {
         const pos = geom.getAttribute('position');
         if (pos && pos.count > 0) {
@@ -531,6 +559,10 @@ export class MaynilaEngine {
         }
       }
     });
+  }
+
+  private ensureSceneGeometryNormals(): void {
+    this.ensureObjectNormals(this.scene);
   }
 
   private applyRenderScale(): void {
@@ -615,9 +647,6 @@ export class MaynilaEngine {
     if (!(this.renderer instanceof WebGPURenderer) || this.rendererBackend !== 'webgpu') {
       return;
     }
-
-    // Guarantee every geometry in the scene has valid vertex normals before MRT builds
-    this.ensureSceneGeometryNormals();
 
     try {
       const g = this.graphics;
@@ -1004,7 +1033,7 @@ export class MaynilaEngine {
     vehicle.applyCustomLook(garageEntry.look);
     vehicle.applyTuning(garageEntry.tuning);
     this.vehicles.push(vehicle);
-    this.ensureSceneGeometryNormals();
+    this.ensureObjectNormals(vehicle.rig.root);
     return vehicle;
   }
 
@@ -1216,7 +1245,7 @@ export class MaynilaEngine {
       case 'SET_WANTED_LEVEL': {
         this.audio.unlock();
         this.wanted.setStars(cmd.stars, this.player.position);
-        this.ensureSceneGeometryNormals();
+        if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
         store.showToast(
           cmd.stars === 0 ? 'Wanted Level Cleared' : `WANTED: ${'★'.repeat(cmd.stars)}`,
         );
@@ -1225,7 +1254,7 @@ export class MaynilaEngine {
       }
       case 'ADD_WANTED_HEAT': {
         const nextStars = this.wanted.addHeat(cmd.amount, this.player.position);
-        this.ensureSceneGeometryNormals();
+        if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
         store.showToast(`Heat +${cmd.amount} (${nextStars}★)`);
         this.syncUIState();
         return;
@@ -1261,11 +1290,11 @@ export class MaynilaEngine {
         this.hasPrevPlayerPos = true;
         if (def.startWantedStars !== undefined) {
           this.wanted.setStars(def.startWantedStars, this.player.position);
-          this.ensureSceneGeometryNormals();
+          if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
         }
         store.setStudioOpen(false);
         store.showToast(`Mission: ${def.title}`);
-        this.ensureSceneGeometryNormals();
+        if (this.missionGroup) this.ensureObjectNormals(this.missionGroup);
         this.syncUIState();
         return;
       }
@@ -1553,7 +1582,9 @@ export class MaynilaEngine {
         }
         this.spawnInitialVehicles();
         this.applyEntityGraphicsSettings();
-        this.ensureSceneGeometryNormals();
+        for (const v of this.vehicles) {
+          this.ensureObjectNormals(v.rig.root);
+        }
         this.applyWeatherPreset('sunset', 0);
         this.player.teleport(
           new THREE.Vector3(
@@ -1664,6 +1695,8 @@ export class MaynilaEngine {
     this.streetLights.update(focusTarget, atmo.nightFactor, atmo.rainIntensity, rawDt);
 
     const cloudParams = this.atmosphere.getCloudShadowParams();
+    this.tmpCloudOffset.x = cloudParams.offsetX;
+    this.tmpCloudOffset.z = cloudParams.offsetZ;
     this.materials.updateUniforms({
       time: this.elapsed,
       rainIntensity: atmo.rainIntensity,
@@ -1671,7 +1704,7 @@ export class MaynilaEngine {
       sunDir: this.tmpSunDir.set(atmo.sunDirection.x, atmo.sunDirection.y, atmo.sunDirection.z),
       sunColor: this.tmpSunColor.set(atmo.sunColor),
       cloudShadowsEnabled: this.graphics.cloudShadowsEnabled,
-      cloudOffset: { x: cloudParams.offsetX, z: cloudParams.offsetZ },
+      cloudOffset: this.tmpCloudOffset,
       cloudShadowStrength: cloudParams.strength,
     });
 
@@ -1773,11 +1806,11 @@ export class MaynilaEngine {
                   const targetLookZ = snap.z + Math.cos(snap.yaw) * 3.5;
                   const targetLookY = snap.y + 1.1;
                   this.boatCamPos.lerp(
-                    this.tmpSunDir.set(targetPosX, targetPosY, targetPosZ),
+                    this.tmpBoatTargetPos.set(targetPosX, targetPosY, targetPosZ),
                     Math.min(1, FIXED_DT * 6.5),
                   );
                   this.boatCamLook.lerp(
-                    this.tmpSunDir.set(targetLookX, targetLookY, targetLookZ),
+                    this.tmpBoatTargetLook.set(targetLookX, targetLookY, targetLookZ),
                     Math.min(1, FIXED_DT * 9.0),
                   );
                   this.camera.position.copy(this.boatCamPos);
@@ -1902,7 +1935,7 @@ export class MaynilaEngine {
               this.surfaceFx.emitSparkBurst(vp.x, vp.y + 0.45, vp.z, 5);
             }
             this.wanted.addHeat(kind === 'hydrant' ? 28 : 22, this.player.position);
-            this.ensureSceneGeometryNormals();
+            if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
           },
         );
         this.wanted.update(FIXED_DT, this.player.position, atmo.nightFactor);
@@ -1923,7 +1956,7 @@ export class MaynilaEngine {
             this.audio.playCheckpoint();
             if (missionRes.triggerWantedStars !== undefined) {
               this.wanted.setStars(missionRes.triggerWantedStars, this.player.position);
-              this.ensureSceneGeometryNormals();
+              if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
             }
             const nextLabel = this.missions.getState().checkpointLabel;
             useGameStore
@@ -1933,7 +1966,7 @@ export class MaynilaEngine {
             this.audio.playMissionComplete();
             if (missionRes.triggerWantedStars !== undefined) {
               this.wanted.setStars(missionRes.triggerWantedStars, this.player.position);
-              this.ensureSceneGeometryNormals();
+              if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
             }
             const reward = missionRes.rewardPhp ?? 0;
             useGameStore.getState().showToast(`Passed! +₱${reward.toLocaleString()}`);
