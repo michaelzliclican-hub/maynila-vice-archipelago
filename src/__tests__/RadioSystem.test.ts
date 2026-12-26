@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   RADIO_STATIONS,
   RadioSystem,
@@ -169,5 +169,120 @@ describe('RadioSystem headless lifecycle (no AudioContext)', () => {
     expect(() => engine.playPodiumFinish(true)).not.toThrow();
     expect(() => engine.playPodiumFinish(false)).not.toThrow();
     expect(() => engine.dispose()).not.toThrow();
+  });
+
+  it('exposes Phase 8 collectible/firework SFX methods and safely no-ops when unavailable, locked, or muted', () => {
+    const engine = new AudioEngine();
+    expect(typeof engine.playCollectiblePickup).toBe('function');
+    expect(typeof engine.playFireworkBurst).toBe('function');
+
+    // Unavailable / locked AudioContext
+    expect(() => engine.unlock()).not.toThrow();
+    expect(() => engine.playCollectiblePickup()).not.toThrow();
+    expect(() => engine.playCollectiblePickup(false)).not.toThrow();
+    expect(() => engine.playCollectiblePickup(true)).not.toThrow();
+    expect(() => engine.playFireworkBurst()).not.toThrow();
+
+    // Muted while locked
+    expect(() => engine.setMuted(true)).not.toThrow();
+    expect(() => engine.playCollectiblePickup()).not.toThrow();
+    expect(() => engine.playCollectiblePickup(true)).not.toThrow();
+    expect(() => engine.playFireworkBurst()).not.toThrow();
+    expect(() => engine.dispose()).not.toThrow();
+  });
+
+  it('schedules Phase 8 SFX nodes cleanly when unlocked and skips them when muted', () => {
+    let oscCount = 0;
+    let bufSrcCount = 0;
+
+    const makeParam = (initial = 0) => ({
+      value: initial,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+    });
+
+    class FakeAudioContext {
+      state = 'running';
+      currentTime = 0;
+      sampleRate = 44100;
+      destination = {};
+      createGain() {
+        return { gain: makeParam(0), connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createOscillator() {
+        oscCount++;
+        return {
+          type: 'sine' as OscillatorType,
+          frequency: makeParam(440),
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      createBiquadFilter() {
+        return {
+          type: 'lowpass' as BiquadFilterType,
+          frequency: makeParam(1000),
+          Q: makeParam(1),
+          connect: vi.fn(),
+        };
+      }
+      createBuffer(_channels: number, length: number) {
+        const data = new Float32Array(length);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        bufSrcCount++;
+        return {
+          buffer: null as unknown,
+          loop: false,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      close = vi.fn();
+    }
+
+    vi.stubGlobal('window', { AudioContext: FakeAudioContext });
+    try {
+      const engine = new AudioEngine();
+      engine.unlock();
+
+      // Muted: must not create any new SFX nodes
+      const oscBeforeMute = oscCount;
+      const bufBeforeMute = bufSrcCount;
+      engine.setMuted(true);
+      expect(() => engine.playCollectiblePickup(false)).not.toThrow();
+      expect(() => engine.playCollectiblePickup(true)).not.toThrow();
+      expect(() => engine.playFireworkBurst()).not.toThrow();
+      expect(oscCount).toBe(oscBeforeMute);
+      expect(bufSrcCount).toBe(bufBeforeMute);
+
+      // Unmuted: standard pickup, jackpot pickup, and firework burst run cleanly
+      engine.setMuted(false);
+
+      const oscBeforePickup = oscCount;
+      expect(() => engine.playCollectiblePickup()).not.toThrow();
+      const standardOscs = oscCount - oscBeforePickup;
+      expect(standardOscs).toBeGreaterThanOrEqual(3);
+
+      const oscBeforeJackpot = oscCount;
+      expect(() => engine.playCollectiblePickup(true)).not.toThrow();
+      const jackpotOscs = oscCount - oscBeforeJackpot;
+      expect(jackpotOscs).toBeGreaterThan(standardOscs);
+
+      const oscBeforeFw = oscCount;
+      const bufBeforeFw = bufSrcCount;
+      expect(() => engine.playFireworkBurst()).not.toThrow();
+      expect(oscCount - oscBeforeFw).toBeGreaterThanOrEqual(1);
+      expect(bufSrcCount - bufBeforeFw).toBeGreaterThanOrEqual(1);
+
+      expect(() => engine.dispose()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

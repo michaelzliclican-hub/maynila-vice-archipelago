@@ -202,4 +202,23 @@ describe('CommandBus & Snapshot Serialization', () => {
     expect(received).toEqual(['START_RACE', 'ABANDON_RACE', 'RESET_ACHIEVEMENTS']);
     expect(bus.getHistory(10)).toHaveLength(3);
   });
+
+  it('dispatches Phase 8 collectible and fireworks commands with summaries', () => {
+    const bus = new CommandBus();
+    const received: string[] = [];
+
+    bus.setHandler((cmd) => {
+      received.push(cmd.type);
+      return undefined;
+    });
+
+    const resetCollectiblesRec = bus.dispatch({ type: 'RESET_COLLECTIBLES' });
+    expect(resetCollectiblesRec.summary).toMatch(/Reset collectibles/i);
+
+    const fireworksRec = bus.dispatch({ type: 'LAUNCH_FIREWORKS' });
+    expect(fireworksRec.summary).toMatch(/Launch pier fireworks/i);
+
+    expect(received).toEqual(['RESET_COLLECTIBLES', 'LAUNCH_FIREWORKS']);
+    expect(bus.getHistory(10)).toHaveLength(2);
+  });
 });

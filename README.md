@@ -55,9 +55,12 @@ Repository: [github.com/michaelzliclican-hub/maynila-vice-archipelago](https://g
   - *BGC Midnight Circuit* (car) — `₱18,000` / `₱9,000` / `₱4,000`
   - *Manila Bay Bangka Regatta* (boat) — `₱20,000` / `₱10,000` / `₱5,000`
 - **12 Philippine-Themed Trophy Achievements (`₱28,500` total bonuses)** — milestone rewards unlocked dynamically during play (from *Roxas Cruiser* and *Drift Lolo* to *Poblacion Tycoon* and *Grand Prix Champion*) with toast alerts and `localStorage` persistence (`maynila_achievements_v1`).
+- **15 Heritage Relics & Celebration Fireworks**
+  - **15 Golden Sampaguita / Heritage Relics** placed across Roxas Baywalk, Sunset Pier, Manila Bay, BGC CBD, Intramuros/Poblacion, Elevated Skyway (Y-gated), Pasig Bridge, North Harbor & Tropical Cove (`₱1,000` each + `₱25,000` jackpot at `15/15`, `localStorage` `maynila_collectibles_v1`, amber diamond minimap blips, HUD `✦ X/15` pill, and a collapsible checklist with reset in `F1` → `Missions` → `Trophies`).
+  - **1-draw-call pooled `InstancedMesh` confetti & Manila Bay firework bursts** (`CelebrationFxSystem.ts`) triggered on podium finishes, mission completions, trophy unlocks, relic pickups/jackpot, and the **Launch Pier Fireworks** button in `F1` Studio `Atmos`.
 
 ### Audio, Photo Mode & AI World Director
-- **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio (including procedural race & trophy SFX in `AudioEngine.ts`: `playRaceCountdown`, `playLapChime`, `playPodiumFinish`, and `playAchievement`) plus four zero-asset FM stations:
+- **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio (including procedural race, trophy, relic & firework SFX in `AudioEngine.ts`: `playRaceCountdown`, `playLapChime`, `playPodiumFinish`, `playAchievement`, `playCollectiblePickup`, and `playFireworkBurst`) plus four zero-asset FM stations:
   - `89.9` **Baywalk Lo-Fi** (*Golden Hour on Roxas*)
   - `94.7` **BGC Night Synth** (*Ayala Neon Drift*)
   - `101.3` **Poblacion Funk** (*Jeepney Disco*)
@@ -105,7 +108,7 @@ pnpm dev
 | --- | --- |
 | `pnpm dev` | Start Vite dev server with HMR |
 | `pnpm exec tsc --noEmit` | Run strict TypeScript typecheck (also aliased as `pnpm typecheck`) |
-| `pnpm test -- --run` | Run Vitest unit test suite (17 test files, 127 tests) once |
+| `pnpm test -- --run` | Run Vitest unit test suite (19 test files, 145 tests) once |
 | `pnpm run build` | Build production bundle with vendor chunk splitting (`dist/`) |
 | `pnpm preview` | Preview the production build locally |
 
@@ -132,7 +135,9 @@ src/
 │   ├── AmbientPropsSystem.ts     # Festival banderitas & pooled food-cart steam wisps
 │   ├── BoatController.ts         # Marine boat handling & steering
 │   ├── BoatFactory.ts            # Bangka & Outrigger GT geometry builders
+│   ├── CelebrationFxSystem.ts    # Pooled 1-draw-call confetti & Manila Bay firework bursts
 │   ├── CoastalLifeSystem.ts      # 10 soaring seagulls & 2 horizon ships
+│   ├── CollectibleSystem.ts      # 15 Y-gated Golden Sampaguita / Heritage Relics & jackpot
 │   ├── DestructiblePropsSystem.ts# Physics-reactive roadside props
 │   ├── GarageSystem.ts           # Paints, finishes, underglow & 3-tier tuning costs/multipliers
 │   ├── MissionDefinitions.ts     # 6 handcrafted Metro Manila mission specs
@@ -166,7 +171,7 @@ src/
 ├── world/
 │   ├── CityBuilder.ts            # Procedural districts, Skyway, bridges, pier & dressing
 │   └── CityLayout.ts             # Road grid, district bounds, stalls & spawn coordinates
-└── __tests__/                    # 17 Vitest suites (127 tests) covering physics, AI, economy & systems
+└── __tests__/                    # 19 Vitest suites (145 tests) covering physics, AI, economy & systems
 ```
 
 ---

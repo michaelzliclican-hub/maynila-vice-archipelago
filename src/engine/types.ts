@@ -347,6 +347,21 @@ export interface EntitySummary {
   isActive?: boolean;
 }
 
+export interface CollectibleSummary {
+  id: string;
+  title: string;
+  districtLabel: string;
+  collected: boolean;
+}
+
+export interface CollectibleState {
+  collected: number;
+  total: number;
+  jackpotEarned: boolean;
+  rewardEachPhp: number;
+  jackpotPhp: number;
+}
+
 export type MinimapBlip = {
   id: string;
   x: number;
@@ -360,6 +375,7 @@ export type MinimapBlip = {
     | 'heli'
     | 'checkpoint'
     | 'mission_start'
+    | 'collectible'
     | 'boat'
     | 'repair'
     | 'buoy'
@@ -680,6 +696,12 @@ export type EngineCommand =
     }
   | {
       type: 'RESET_ACHIEVEMENTS';
+    }
+  | {
+      type: 'RESET_COLLECTIBLES';
+    }
+  | {
+      type: 'LAUNCH_FIREWORKS';
     };
 
 export interface CommandRecord {

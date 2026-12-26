@@ -79,6 +79,7 @@ export function HudOverlay() {
   const mission = useGameStore((s) => s.mission);
   const race = useGameStore((s) => s.race);
   const achievementToast = useGameStore((s) => s.achievementToast);
+  const collectibles = useGameStore((s) => s.collectibles);
   const progress = useGameStore((s) => s.progress);
   const radio = useGameStore((s) => s.radio);
   const photoMode = useGameStore((s) => s.photoMode);
@@ -119,18 +120,34 @@ export function HudOverlay() {
               {gameMode === 'studio' ? 'STUDIO FREE-FLY' : WEATHER_LABELS[weather]}
             </span>
           </div>
-          {/* Compact Cash & Progression Pill */}
-          <div
-            data-testid="progress-pill"
-            className="w-fit hud-glass rounded-full px-3 py-1 flex items-center gap-2 text-[11px] font-bold border border-emerald-400/25"
-          >
-            <span className="text-emerald-300 tabular-nums">
-              ₱ {progress.cashPhp.toLocaleString()}
-            </span>
-            <span className="text-white/30">•</span>
-            <span className="text-amber-200 tabular-nums">
-              {progress.totalMissionsCompleted}/6
-            </span>
+          {/* Compact Cash, Missions & Relic Pills */}
+          <div className="flex items-center gap-1.5">
+            <div
+              data-testid="progress-pill"
+              className="w-fit hud-glass rounded-full px-3 py-1 flex items-center gap-2 text-[11px] font-bold border border-emerald-400/25"
+            >
+              <span className="text-emerald-300 tabular-nums">
+                ₱ {progress.cashPhp.toLocaleString()}
+              </span>
+              <span className="text-white/30">•</span>
+              <span className="text-amber-200 tabular-nums">
+                {progress.totalMissionsCompleted}/6
+              </span>
+            </div>
+            <div
+              data-testid="hud-relics-pill"
+              title={`+₱${collectibles.rewardEachPhp.toLocaleString()} each · ₱${collectibles.jackpotPhp.toLocaleString()} jackpot at ${collectibles.total}/${collectibles.total}`}
+              className={`pointer-events-auto w-fit hud-glass rounded-full px-2.5 py-1 flex items-center gap-1.5 text-[11px] font-bold border whitespace-nowrap ${
+                collectibles.jackpotEarned
+                  ? 'border-amber-300/65 bg-amber-500/20 text-amber-200'
+                  : 'border-teal-300/35 text-teal-200'
+              }`}
+            >
+              <span className="text-amber-300 leading-none">✦</span>
+              <span className="tabular-nums">
+                {collectibles.collected}/{collectibles.total}
+              </span>
+            </div>
           </div>
         </div>
 

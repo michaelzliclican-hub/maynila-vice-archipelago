@@ -96,6 +96,8 @@ import {
   type GarageState,
 } from '@/gameplay/GarageSystem';
 import { StuntComboSystem } from '@/gameplay/StuntComboSystem';
+import { CollectibleSystem } from '@/gameplay/CollectibleSystem';
+import { CelebrationFxSystem } from '@/gameplay/CelebrationFxSystem';
 import { commandBus, useGameStore } from '@/state/gameStore';
 
 const FIXED_DT = 1 / 60;
@@ -151,6 +153,8 @@ export class MaynilaEngine {
   private ambientProps!: AmbientPropsSystem;
   private coastalLife!: CoastalLifeSystem;
   private stunts!: StuntComboSystem;
+  private collectibles!: CollectibleSystem;
+  private celebrationFx!: CelebrationFxSystem;
   private garage: GarageState = loadGarageState();
   private input!: InputManager;
   private audio = new AudioEngine();
@@ -328,6 +332,8 @@ export class MaynilaEngine {
     this.ambientProps = new AmbientPropsSystem(this.scene, this.layout);
     this.coastalLife = new CoastalLifeSystem(this.scene);
     this.stunts = new StuntComboSystem(this.scene);
+    this.collectibles = new CollectibleSystem(this.scene);
+    this.celebrationFx = new CelebrationFxSystem(this.scene);
     this.applyEntityGraphicsSettings();
 
     this.input = new InputManager(this.canvas, {
@@ -1476,6 +1482,18 @@ export class MaynilaEngine {
         this.syncUIState();
         return;
       }
+      case 'RESET_COLLECTIBLES': {
+        this.collectibles.reset();
+        store.showToast('Heritage Relics reset');
+        this.syncUIState();
+        return;
+      }
+      case 'LAUNCH_FIREWORKS': {
+        this.audio.unlock();
+        this.celebrationFx.launchPierShow();
+        store.showToast('Manila Bay fireworks launched!');
+        return;
+      }
       case 'SET_RADIO_STATION': {
         this.audio.unlock();
         const radioState = this.audio.setRadioStation(cmd.stationId);
@@ -1741,6 +1759,7 @@ export class MaynilaEngine {
         this.boats.reset();
         this.races.abandonRace();
         this.stunts.reset();
+        this.celebrationFx.reset();
         this.surfaceFx.clear();
         this.skidAccum = 0;
         this.driftPuffAccum = 0;
@@ -2142,6 +2161,7 @@ export class MaynilaEngine {
               .showToast(nextLabel ? `Checkpoint: ${nextLabel}` : 'Checkpoint reached!');
           } else if (missionRes.event === 'completed') {
             this.audio.playMissionComplete();
+            this.celebrationFx.burstConfetti(this.player.position, 60);
             if (missionRes.triggerWantedStars !== undefined) {
               this.wanted.setStars(missionRes.triggerWantedStars, this.player.position);
               if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
@@ -2207,6 +2227,10 @@ export class MaynilaEngine {
             }
             const finishPos = raceRes.finishPosition ?? 4;
             this.audio.playPodiumFinish(finishPos <= 3);
+            if (finishPos <= 3) {
+              this.celebrationFx.burstConfetti(this.player.position, 72);
+              this.celebrationFx.launchFirework(this.player.position, 24);
+            }
             this.totalRaceWins = this.races.getSummaries().reduce((s, r) => s + r.wins, 0);
             useGameStore
               .getState()
@@ -2245,7 +2269,30 @@ export class MaynilaEngine {
             if (ach.newlyUnlocked.length > 0) {
               this.missions.addCash(ach.totalBonusPhp);
               this.audio.playAchievement();
+              this.celebrationFx.burstConfetti(this.player.position, 44);
             }
+          }
+
+          const colRes = this.collectibles.update(
+            FIXED_DT,
+            this.elapsed,
+            this.player.position,
+            Boolean(this.player.activeVehicle || this.activeBoatId),
+          );
+          if (colRes.pickedUp) {
+            this.missions.addCash(colRes.cashAwardedPhp);
+            this.audio.playCollectiblePickup(colRes.isJackpot);
+            this.celebrationFx.burstConfetti(this.player.position, colRes.isJackpot ? 90 : 36);
+            if (colRes.isJackpot) {
+              this.celebrationFx.launchFirework(this.player.position, 26);
+            }
+            useGameStore
+              .getState()
+              .showToast(
+                colRes.isJackpot
+                  ? 'ALL 15 RELICS! +₱26,000 JACKPOT!'
+                  : `Relic: ${colRes.pickedUp.title} (+₱${colRes.cashAwardedPhp.toLocaleString()})`,
+              );
           }
         }
       } else {
@@ -2279,6 +2326,10 @@ export class MaynilaEngine {
         }
       }
       this.surfaceFx.update(rawDt);
+      const fxRes = this.celebrationFx.update(rawDt);
+      for (let i = 0; i < fxRes.burstCount; i++) {
+        this.audio.playFireworkBurst();
+      }
       this.ambientProps.update(rawDt, this.elapsed, atmo.rainIntensity);
       this.coastalLife.update(rawDt, this.elapsed, atmo.nightFactor, atmo.rainIntensity);
     }
@@ -2412,11 +2463,16 @@ export class MaynilaEngine {
       vehicleBlips,
       trafficBlips: this.traffic.getBlips(),
       policeBlips: this.wanted.getPoliceBlips(),
-      missionBlips: this.missions.getBlips(),
+      missionBlips: [
+        ...this.missions.getBlips(),
+        ...this.collectibles.getMinimapBlips().map((b) => ({ ...b, yaw: 0 })),
+      ],
       boatBlips: this.boats.getBlips(),
       repairBayBlips: this.ambientProps.getRepairBayBlips(),
       buoyBlips: this.stunts.getBuoyBlips(),
       raceBlips: this.races.getBlips(),
+      collectibles: this.collectibles.getState(),
+      collectibleList: this.collectibles.getSummaries(),
       garage: this.garage,
       stuntCombo: this.stunts.getComboState(),
       stuntStats: this.stunts.getStats(),
@@ -2523,6 +2579,8 @@ export class MaynilaEngine {
     this.ambientProps?.dispose();
     this.coastalLife?.dispose();
     this.stunts?.dispose();
+    this.collectibles?.dispose();
+    this.celebrationFx?.dispose();
     this.surfaceFx?.dispose();
     this.boats?.dispose();
     this.races?.dispose();

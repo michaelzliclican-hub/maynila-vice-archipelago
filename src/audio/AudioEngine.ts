@@ -526,6 +526,111 @@ export class AudioEngine {
     });
   }
 
+  playCollectiblePickup(isJackpot = false): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Bright warm Manila gold sampaguita chime arpeggio (D major pentatonic)
+    const notes: Array<{ freq: number; delay: number; dur: number; type: OscillatorType; peak: number }> =
+      isJackpot
+        ? [
+            { freq: 587.33, delay: 0.0, dur: 0.34, type: 'triangle', peak: 0.11 }, // D5
+            { freq: 739.99, delay: 0.048, dur: 0.36, type: 'triangle', peak: 0.115 }, // F#5
+            { freq: 880.0, delay: 0.096, dur: 0.4, type: 'triangle', peak: 0.12 }, // A5
+            { freq: 987.77, delay: 0.144, dur: 0.44, type: 'sine', peak: 0.11 }, // B5
+            { freq: 1174.66, delay: 0.192, dur: 0.62, type: 'sine', peak: 0.13 }, // D6
+            { freq: 1479.98, delay: 0.245, dur: 0.7, type: 'sine', peak: 0.09 }, // F#6
+            // Jubilant rising sparkle overtones
+            { freq: 1760.0, delay: 0.27, dur: 0.72, type: 'sine', peak: 0.048 }, // A6
+            { freq: 2349.32, delay: 0.31, dur: 0.82, type: 'sine', peak: 0.04 }, // D7
+          ]
+        : [
+            { freq: 587.33, delay: 0.0, dur: 0.24, type: 'triangle', peak: 0.11 }, // D5
+            { freq: 880.0, delay: 0.055, dur: 0.3, type: 'triangle', peak: 0.115 }, // A5
+            { freq: 1174.66, delay: 0.11, dur: 0.42, type: 'sine', peak: 0.12 }, // D6
+            // Delicate golden shimmer overtone
+            { freq: 2349.32, delay: 0.125, dur: 0.38, type: 'sine', peak: 0.032 }, // D7
+          ];
+
+    notes.forEach(({ freq, delay, dur, type, peak }) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.03);
+    });
+  }
+
+  playFireworkBurst(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Soft crisp filtered-noise sky pop
+    const popDur = 0.28;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * popDur));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.pow(1 - i / len, 2.2);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1650, now);
+    filter.frequency.exponentialRampToValueAtTime(560, now + popDur);
+    filter.Q.setValueAtTime(0.9, now);
+    const popGain = this.ctx.createGain();
+    popGain.gain.setValueAtTime(0.001, now);
+    popGain.gain.linearRampToValueAtTime(0.14, now + 0.008);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + popDur);
+    noiseSrc.connect(filter);
+    filter.connect(popGain);
+    popGain.connect(this.masterGain);
+    noiseSrc.start(now);
+    noiseSrc.stop(now + popDur + 0.02);
+
+    // Subtle soft sparkle tail for ambient bloom
+    const tailSrc = this.ctx.createBufferSource();
+    tailSrc.buffer = buf;
+    const tailFilter = this.ctx.createBiquadFilter();
+    tailFilter.type = 'highpass';
+    tailFilter.frequency.setValueAtTime(2400, now + 0.055);
+    const tailGain = this.ctx.createGain();
+    tailGain.gain.setValueAtTime(0.001, now + 0.055);
+    tailGain.gain.linearRampToValueAtTime(0.042, now + 0.075);
+    tailGain.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+    tailSrc.connect(tailFilter);
+    tailFilter.connect(tailGain);
+    tailGain.connect(this.masterGain);
+    tailSrc.start(now + 0.055);
+    tailSrc.stop(now + 0.29);
+
+    // Subtle warm low thump (sine sweep, gentle and non-clipping)
+    const thump = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(118, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.15, now + 0.008);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.28);
+  }
+
   dispose(): void {
     this.radio.dispose();
     try {

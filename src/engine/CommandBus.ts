@@ -106,6 +106,10 @@ function formatSummary(cmd: EngineCommand): string {
       return 'Abandon race';
     case 'RESET_ACHIEVEMENTS':
       return 'Reset achievements';
+    case 'RESET_COLLECTIBLES':
+      return 'Reset collectibles';
+    case 'LAUNCH_FIREWORKS':
+      return 'Launch pier fireworks';
   }
 }
 

@@ -8,6 +8,8 @@ import {
   type AchievementSummary,
   type AchievementToast,
   type CameraPreset,
+  type CollectibleState,
+  type CollectibleSummary,
   type CommandRecord,
   type DistrictId,
   type EngineCommand,
@@ -110,6 +112,8 @@ export interface GameUIState {
   raceSummaries: RaceSummary[];
   achievements: AchievementSummary[];
   achievementToast: AchievementToast | null;
+  collectibles: CollectibleState;
+  collectibleList: CollectibleSummary[];
   progress: ProgressState;
   radio: RadioState;
   photoMode: PhotoModeState;
@@ -232,6 +236,14 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   raceSummaries: [],
   achievements: [],
   achievementToast: null,
+  collectibles: {
+    collected: 0,
+    total: 15,
+    jackpotEarned: false,
+    rewardEachPhp: 1000,
+    jackpotPhp: 25000,
+  },
+  collectibleList: [],
   progress: {
     cashPhp: 0,
     completedMissionIds: [],

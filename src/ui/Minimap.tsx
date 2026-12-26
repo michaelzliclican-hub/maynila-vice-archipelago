@@ -388,6 +388,40 @@ export const Minimap = memo(function Minimap() {
         ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      } else if (mb.kind === 'collectible') {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(-playerYaw);
+
+        // Soft glowing amber/gold halo
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.22 + pulse * 0.22).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2 + pulse * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp upright amber/gold diamond
+        ctx.fillStyle = mb.color ?? '#fbbf24';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, -4.4);
+        ctx.lineTo(3.6, 0);
+        ctx.lineTo(0, 4.4);
+        ctx.lineTo(-3.6, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Tiny warm-cream inner glint
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.moveTo(0, -1.7);
+        ctx.lineTo(1.3, 0);
+        ctx.lineTo(0, 1.7);
+        ctx.lineTo(-1.3, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
     }
 
