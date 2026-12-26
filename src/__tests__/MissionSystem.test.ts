@@ -6,6 +6,7 @@ import {
   getMissionById,
   sanitizeProgressState,
 } from '@/gameplay/MissionSystem';
+import { REPAIR_BAYS } from '@/gameplay/VehicleDamage';
 
 describe('MissionDefinitions', () => {
   it('defines 6 unique handcrafted missions with positive rewards, timers, and checkpoints', () => {
@@ -39,6 +40,15 @@ describe('MissionDefinitions', () => {
       true,
     );
     expect(getMissionById('evade-precinct')?.startWantedStars).toBe(3);
+  });
+
+  it('keeps every mission start beacon at least 18m clear of all repair bay rings', () => {
+    for (const mission of MISSION_DEFINITIONS) {
+      for (const bay of REPAIR_BAYS) {
+        const dist = Math.hypot(mission.startPos.x - bay.x, mission.startPos.z - bay.z);
+        expect(dist, `${mission.id} vs ${bay.id}`).toBeGreaterThanOrEqual(18);
+      }
+    }
   });
 });
 
@@ -215,6 +225,9 @@ describe('MissionSystem (headless scene = null)', () => {
     expect(idleUpdate.event).toBeUndefined();
     expect(sys.getState().status).toBe('idle');
 
+    // Abandon returns null when idle
+    expect(sys.abandonMission()).toBeNull();
+
     // Start mission -> single checkpoint blip
     const mission = sys.startMission('baywalk-sprint')!;
     const activeBlips = sys.getBlips();
@@ -223,11 +236,19 @@ describe('MissionSystem (headless scene = null)', () => {
     expect(activeBlips[0].x).toBe(mission.checkpoints[0].x);
     expect(activeBlips[0].z).toBe(mission.checkpoints[0].z);
 
-    // Abandon resets cleanly and restores start blips
-    sys.abandonMission();
+    // Abandon returns the abandoned mission, resets cleanly, and restores start blips
+    const abandoned = sys.abandonMission();
+    expect(abandoned?.id).toBe('baywalk-sprint');
     expect(sys.getState().status).toBe('idle');
     expect(sys.getState().activeMissionId).toBeNull();
     expect(sys.getBlips()).toHaveLength(6);
+
+    // Abandoning pursuit mission returns its definition with startWantedStars: 3
+    sys.startMission('evade-precinct');
+    const abandonedPursuit = sys.abandonMission();
+    expect(abandonedPursuit?.id).toBe('evade-precinct');
+    expect(abandonedPursuit?.startWantedStars).toBe(3);
+    expect(sys.getState().status).toBe('idle');
 
     // Distance tracking ignores invalid/negative values
     sys.addDistanceMeters(1500);

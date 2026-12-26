@@ -709,7 +709,7 @@ export const TELEPORT_PRESETS: Array<{
     id: 'tropical_cove',
     label: 'Tropical Cove',
     district: 'port_cove',
-    position: { x: -135, y: 1.4, z: -330 },
+    position: { x: -138, y: 1.4, z: -352 },
     yaw: -Math.PI * 0.35,
   },
 ];

@@ -71,7 +71,7 @@ export const MISSION_DEFINITIONS: readonly MissionDefinition[] = [
     rewardPhp: 8500,
     timeLimitSec: 110,
     recommendedVehicle: 'jeepney',
-    startPos: { x: -130, y: 0.2, z: 20 },
+    startPos: { x: -130, y: 0.2, z: 52 },
     checkpoints: [
       { x: -130, y: 0.2, z: 90, radius: 13, label: 'Roxas & Market Ave Turn' },
       { x: 20, y: 0.2, z: 90, radius: 14, label: 'Poblacion Market Stop' },

@@ -402,7 +402,8 @@ export class MissionSystem {
     return mission;
   }
 
-  abandonMission(): void {
+  abandonMission(): MissionDefinition | null {
+    const abandoned = this.activeMission;
     this.activeMission = null;
     this.status = 'idle';
     this.checkpointIndex = 0;
@@ -411,6 +412,7 @@ export class MissionSystem {
     this.activeElapsedSec = 0;
     this.resultBannerTimer = 0;
     this.syncBeaconVisibility(0);
+    return abandoned;
   }
 
   resetProgress(): void {

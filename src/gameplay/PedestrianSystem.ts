@@ -11,7 +11,9 @@ interface PedestrianAgent {
   rightLeg: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
-  phoneProp: THREE.Mesh;
+  leftArmRestZ: number;
+  rightArmRestZ: number;
+  phoneProp: THREE.Group;
   umbrella: THREE.Group;
   contactShadow: THREE.Mesh;
   route: PedestrianRoute;
@@ -55,10 +57,121 @@ const PANTS_COLORS = ['#2a313b', '#474c3f', '#3d3630', '#1f2630', '#5a5044', '#3
 const SHOE_COLORS = ['#d9d3c7', '#262930', '#4a3d33', '#36414f', '#6b4338'];
 const UMBRELLA_COLORS = ['#1d4f6e', '#7f2424', '#334155', '#1b5540', '#854d1e', '#433863', '#2d6368'];
 const BAG_COLORS = ['#c8bc9f', '#6e4e37', '#333b45', '#555d47', '#7c483d'];
+const BACKPACK_COLORS = ['#2e3744', '#4a5542', '#6b4238', '#3c4552', '#5c5346'];
+const TOTE_COLORS = ['#d8ceb8', '#b8aa90', '#69786a', '#8c6954', '#495a6a'];
 const CAP_COLORS = ['#232b36', '#3d4a3a', '#6e3830', '#d1c8b8', '#254c54'];
+const BUCKET_HAT_COLORS = ['#c9bca2', '#475548'];
 const TIE_COLORS = ['#7c483d', '#334155', '#854d1e', '#2f6b69'];
+const CUFF_COLORS = ['#5c3c28', '#2a2d33', '#7a5438', '#384b4e'];
 
 const ARM_REST_Z = 0.07;
+
+function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(radius, hw * 0.85, hh * 0.85);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return shape;
+}
+
+/**
+ * Generates a subtle dark-UI smartphone screen CanvasTexture (chat bubbles, card preview, muted status bar).
+ * Returns null gracefully when running in headless environments without a 2D canvas context.
+ */
+function createPhoneScreenTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Dark slate OLED base
+  ctx.fillStyle = '#11161f';
+  ctx.fillRect(0, 0, 128, 256);
+
+  // Subtle status bar & notch
+  ctx.fillStyle = '#080b10';
+  ctx.fillRect(46, 6, 36, 9);
+  ctx.fillStyle = '#7e8fa6';
+  ctx.fillRect(12, 8, 22, 4);
+  ctx.fillRect(96, 8, 18, 4);
+  ctx.fillStyle = '#9aaec7';
+  ctx.fillRect(98, 9, 10, 2);
+
+  // App top bar
+  ctx.fillStyle = '#1a2230';
+  ctx.fillRect(0, 22, 128, 24);
+  ctx.fillStyle = '#b9825c';
+  ctx.beginPath();
+  ctx.arc(20, 34, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#b5c2d1';
+  ctx.fillRect(34, 29, 44, 4);
+  ctx.fillStyle = '#68798e';
+  ctx.fillRect(34, 36, 26, 3);
+
+  // Incoming chat card (muted slate-blue)
+  ctx.fillStyle = '#202b3c';
+  ctx.fillRect(10, 58, 82, 28);
+  ctx.fillStyle = '#8fa3bc';
+  ctx.fillRect(18, 65, 58, 3);
+  ctx.fillStyle = '#6e8199';
+  ctx.fillRect(18, 72, 40, 3);
+
+  // Outgoing chat bubble (warm muted teal-slate, no neon cyan)
+  ctx.fillStyle = '#2d4752';
+  ctx.fillRect(40, 96, 78, 26);
+  ctx.fillStyle = '#c4d5de';
+  ctx.fillRect(48, 103, 54, 3);
+  ctx.fillStyle = '#96aeb9';
+  ctx.fillRect(48, 110, 36, 3);
+
+  // Warm sunset / bay photo preview card
+  ctx.fillStyle = '#1b2432';
+  ctx.fillRect(10, 134, 108, 64);
+  const grad = ctx.createLinearGradient(14, 138, 14, 178);
+  grad.addColorStop(0, '#364d68');
+  grad.addColorStop(0.58, '#8d644f');
+  grad.addColorStop(1, '#263344');
+  ctx.fillStyle = grad;
+  ctx.fillRect(14, 138, 100, 40);
+  ctx.fillStyle = '#d1a478';
+  ctx.beginPath();
+  ctx.arc(88, 154, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8da0b6';
+  ctx.fillRect(16, 184, 62, 3);
+  ctx.fillStyle = '#5c6e82';
+  ctx.fillRect(16, 190, 40, 3);
+
+  // Bottom reply pill + home bar
+  ctx.fillStyle = '#1a2330';
+  ctx.fillRect(10, 212, 86, 18);
+  ctx.fillStyle = '#5c6e82';
+  ctx.fillRect(18, 220, 42, 3);
+  ctx.fillStyle = '#476878';
+  ctx.beginPath();
+  ctx.arc(109, 221, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#6c7c8e';
+  ctx.fillRect(44, 243, 40, 3);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function finalizeGeometry(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   geo.computeVertexNormals();
@@ -358,9 +471,36 @@ function createSharedGeometries() {
   handGeo.scale(0.64, 1.24, 0.9);
   finalizeGeometry(handGeo);
 
-  // Sleek smartphone prop for checking-phone pose
-  const phoneGeo = new THREE.BoxGeometry(0.068, 0.132, 0.012);
-  finalizeGeometry(phoneGeo);
+  // Sleek pocket smartphone prop (slim rounded chassis + recessed camera bump + OLED screen plane)
+  const phoneBodyShape = createRoundedRectShape(0.064, 0.128, 0.01);
+  const phoneBodyGeo = new THREE.ExtrudeGeometry(phoneBodyShape, {
+    depth: 0.005,
+    bevelEnabled: true,
+    bevelThickness: 0.002,
+    bevelSize: 0.002,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  phoneBodyGeo.translate(0, 0, -0.0025);
+  finalizeGeometry(phoneBodyGeo);
+
+  const phoneScreenGeo = new THREE.PlaneGeometry(0.058, 0.12);
+  finalizeGeometry(phoneScreenGeo);
+
+  const phoneCamBumpShape = createRoundedRectShape(0.022, 0.024, 0.005);
+  const phoneCamBumpGeo = new THREE.ExtrudeGeometry(phoneCamBumpShape, {
+    depth: 0.0022,
+    bevelEnabled: true,
+    bevelThickness: 0.0006,
+    bevelSize: 0.0006,
+    bevelSegments: 1,
+    curveSegments: 3,
+  });
+  finalizeGeometry(phoneCamBumpGeo);
+
+  const phoneCamLensGeo = new THREE.CylinderGeometry(0.0046, 0.0046, 0.0018, 8);
+  phoneCamLensGeo.rotateX(Math.PI * 0.5);
+  finalizeGeometry(phoneCamLensGeo);
 
   // Accessories: casual cap (crown generously clearing short hair + curved brim)
   const capDomeGeo = new THREE.SphereGeometry(0.13, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.52);
@@ -386,29 +526,164 @@ function createSharedGeometries() {
   capBrimGeo.translate(0, 0.046, 0.098);
   finalizeGeometry(capBrimGeo);
 
+  // Accessory: closed-thickness Baywalk bucket/sun hat clearing short & swept hair caps
+  const bucketHatGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.004, 0.156),
+      new THREE.Vector2(0.106, 0.154),
+      new THREE.Vector2(0.118, 0.132),
+      new THREE.Vector2(0.128, 0.072),
+      new THREE.Vector2(0.133, 0.062),
+      new THREE.Vector2(0.194, 0.032),
+      new THREE.Vector2(0.196, 0.026),
+      new THREE.Vector2(0.188, 0.024),
+      new THREE.Vector2(0.126, 0.056),
+      new THREE.Vector2(0.118, 0.07),
+      new THREE.Vector2(0.004, 0.07),
+    ],
+    18,
+  );
+  bucketHatGeo.scale(0.96, 1, 1.07);
+  finalizeGeometry(bucketHatGeo);
+
+  const bucketBandGeo = new THREE.CylinderGeometry(0.128, 0.132, 0.019, 18);
+  bucketBandGeo.scale(0.96, 1, 1.07);
+  bucketBandGeo.translate(0, 0.076, 0);
+  finalizeGeometry(bucketBandGeo);
+
   // Accessory: sleek sunglasses (front frame bar + temples clearing cheekbones to ears)
   const glassesBarGeo = new THREE.BoxGeometry(0.204, 0.036, 0.014);
   finalizeGeometry(glassesBarGeo);
   const glassesTempleGeo = new THREE.BoxGeometry(0.009, 0.01, 0.125);
   finalizeGeometry(glassesTempleGeo);
 
-  // Accessory: crossbody / shoulder tote bag (pouch + chest-hugging diagonal strap loop)
-  const bagPouchGeo = new THREE.BoxGeometry(0.082, 0.25, 0.22);
+  // Accessory: sleek fitted crossbody sling pouch + chest-hugging diagonal strap + slider buckle
+  const bagPouchGeo = new THREE.BoxGeometry(0.072, 0.22, 0.2);
   const bPos = bagPouchGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < bPos.count; i++) {
     const by = bPos.getY(i);
-    // Slight soft taper narrower toward top opening, slightly plumper bottom
-    const t = (by + 0.125) / 0.25;
-    bPos.setX(i, bPos.getX(i) * (1.1 - t * 0.24));
+    const t = (by + 0.11) / 0.22;
+    bPos.setX(i, bPos.getX(i) * (1.06 - t * 0.22));
     bPos.setZ(i, bPos.getZ(i) * (0.94 + t * 0.08));
   }
   finalizeGeometry(bagPouchGeo);
 
-  // Full oval loop hugging chest/back cleanly (+6mm clearance over chest, zero floating gap)
-  const bagStrapGeo = new THREE.TorusGeometry(0.282, 0.01, 6, 28);
-  bagStrapGeo.scale(0.455, 1.0, 1.0);
+  const bagStrapGeo = new THREE.TorusGeometry(0.28, 0.0095, 6, 28);
+  bagStrapGeo.scale(0.452, 1.0, 1.0);
   bagStrapGeo.rotateY(Math.PI * 0.5);
   finalizeGeometry(bagStrapGeo);
+
+  const strapBuckleGeo = new THREE.BoxGeometry(0.026, 0.02, 0.014);
+  finalizeGeometry(strapBuckleGeo);
+
+  // Accessory: compact urban backpack (rounded main pack + front pocket + zipper + top loop + twin straps)
+  const backpackBodyShape = createRoundedRectShape(0.236, 0.31, 0.044);
+  const backpackBodyGeo = new THREE.ExtrudeGeometry(backpackBodyShape, {
+    depth: 0.095,
+    bevelEnabled: true,
+    bevelThickness: 0.018,
+    bevelSize: 0.014,
+    bevelSegments: 2,
+    curveSegments: 5,
+  });
+  backpackBodyGeo.translate(0, 0, -0.0475);
+  finalizeGeometry(backpackBodyGeo);
+
+  const backpackPocketShape = createRoundedRectShape(0.172, 0.125, 0.024);
+  const backpackPocketGeo = new THREE.ExtrudeGeometry(backpackPocketShape, {
+    depth: 0.028,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  backpackPocketGeo.translate(0, 0, -0.014);
+  finalizeGeometry(backpackPocketGeo);
+
+  const backpackZipGeo = new THREE.BoxGeometry(0.145, 0.008, 0.008);
+  finalizeGeometry(backpackZipGeo);
+
+  const backpackLoopGeo = new THREE.TorusGeometry(0.029, 0.0065, 6, 10, Math.PI);
+  finalizeGeometry(backpackLoopGeo);
+
+  const buildBackpackStrapGeo = (side: -1 | 1): THREE.BufferGeometry => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.092, 1.03, -0.128),
+      new THREE.Vector3(side * 0.098, 1.24, -0.122),
+      new THREE.Vector3(side * 0.102, 1.365, -0.116),
+      new THREE.Vector3(side * 0.1, 1.416, -0.004),
+      new THREE.Vector3(side * 0.104, 1.355, 0.118),
+      new THREE.Vector3(side * 0.108, 1.22, 0.106),
+      new THREE.Vector3(side * 0.158, 1.09, 0.062),
+      new THREE.Vector3(side * 0.164, 1.036, -0.044),
+      new THREE.Vector3(side * 0.114, 1.028, -0.132),
+    ]);
+    return finalizeGeometry(new THREE.TubeGeometry(curve, 24, 0.0115, 6, false));
+  };
+  const backpackStrapLeftGeo = buildBackpackStrapGeo(-1);
+  const backpackStrapRightGeo = buildBackpackStrapGeo(1);
+
+  // Accessory: structured canvas shoulder tote (wider flat trapezoid + inner rim + arched shoulder handles)
+  const toteShape = new THREE.Shape();
+  toteShape.moveTo(-0.124, -0.145);
+  toteShape.lineTo(0.124, -0.145);
+  toteShape.quadraticCurveTo(0.138, -0.145, 0.14, -0.122);
+  toteShape.lineTo(0.15, 0.135);
+  toteShape.quadraticCurveTo(0.15, 0.145, 0.138, 0.145);
+  toteShape.lineTo(-0.138, 0.145);
+  toteShape.quadraticCurveTo(-0.15, 0.145, -0.15, 0.135);
+  toteShape.lineTo(-0.14, -0.122);
+  toteShape.quadraticCurveTo(-0.138, -0.145, -0.124, -0.145);
+
+  const toteBodyGeo = new THREE.ExtrudeGeometry(toteShape, {
+    depth: 0.056,
+    bevelEnabled: true,
+    bevelThickness: 0.009,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  toteBodyGeo.translate(0, 0, -0.028);
+  toteBodyGeo.rotateY(Math.PI * 0.5);
+  finalizeGeometry(toteBodyGeo);
+
+  const toteOpeningGeo = new THREE.BoxGeometry(0.05, 0.012, 0.258);
+  finalizeGeometry(toteOpeningGeo);
+
+  const buildToteHandlesGeo = (side: -1 | 1, outerOffset: number): THREE.BufferGeometry => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * (0.204 + outerOffset), 1.09, -0.088),
+      new THREE.Vector3(side * (0.195 + outerOffset * 0.6), 1.24, -0.082),
+      new THREE.Vector3(side * (0.165 + outerOffset * 0.3), 1.375, -0.058),
+      new THREE.Vector3(side * (0.144 + outerOffset * 0.2), 1.414, 0.0),
+      new THREE.Vector3(side * (0.165 + outerOffset * 0.3), 1.375, 0.058),
+      new THREE.Vector3(side * (0.195 + outerOffset * 0.6), 1.24, 0.082),
+      new THREE.Vector3(side * (0.204 + outerOffset), 1.09, 0.088),
+    ]);
+    return finalizeGeometry(new THREE.TubeGeometry(curve, 18, 0.0075, 6, false));
+  };
+  const toteHandleLeftInnerGeo = buildToteHandlesGeo(-1, -0.024);
+  const toteHandleLeftOuterGeo = buildToteHandlesGeo(-1, 0.024);
+  const toteHandleRightInnerGeo = buildToteHandlesGeo(1, -0.024);
+  const toteHandleRightOuterGeo = buildToteHandlesGeo(1, 0.024);
+
+  // Accessories: subtle wristwatch & leather/woven bracelet cuff
+  const watchBandGeo = new THREE.TorusGeometry(0.0335, 0.0052, 6, 14);
+  watchBandGeo.rotateX(Math.PI * 0.5);
+  watchBandGeo.scale(1.02, 1, 1.06);
+  finalizeGeometry(watchBandGeo);
+
+  const watchCaseGeo = new THREE.CylinderGeometry(0.0125, 0.0125, 0.006, 10);
+  watchCaseGeo.rotateZ(Math.PI * 0.5);
+  finalizeGeometry(watchCaseGeo);
+
+  const watchDialGeo = new THREE.CylinderGeometry(0.0095, 0.0095, 0.0068, 10);
+  watchDialGeo.rotateZ(Math.PI * 0.5);
+  finalizeGeometry(watchDialGeo);
+
+  const wristCuffGeo = new THREE.CylinderGeometry(0.035, 0.034, 0.02, 12);
+  finalizeGeometry(wristCuffGeo);
 
   // Upgraded curved Monsoon umbrella (12-segment shallow domed canopy + shaft + ferrule + J-handle)
   const canopyGeo = new THREE.SphereGeometry(0.62, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.34);
@@ -450,13 +725,35 @@ function createSharedGeometries() {
     sleeveGeo,
     armGeo,
     handGeo,
-    phoneGeo,
+    phoneBodyGeo,
+    phoneScreenGeo,
+    phoneCamBumpGeo,
+    phoneCamLensGeo,
     capDomeGeo,
     capBrimGeo,
+    bucketHatGeo,
+    bucketBandGeo,
     glassesBarGeo,
     glassesTempleGeo,
     bagPouchGeo,
     bagStrapGeo,
+    strapBuckleGeo,
+    backpackBodyGeo,
+    backpackPocketGeo,
+    backpackZipGeo,
+    backpackLoopGeo,
+    backpackStrapLeftGeo,
+    backpackStrapRightGeo,
+    toteBodyGeo,
+    toteOpeningGeo,
+    toteHandleLeftInnerGeo,
+    toteHandleLeftOuterGeo,
+    toteHandleRightInnerGeo,
+    toteHandleRightOuterGeo,
+    watchBandGeo,
+    watchCaseGeo,
+    watchDialGeo,
+    wristCuffGeo,
     canopyGeo,
     poleGeo,
     ferruleGeo,
@@ -521,6 +818,7 @@ export class PedestrianSystem {
   private readonly agents: PedestrianAgent[] = [];
   private readonly sharedGeos: THREE.BufferGeometry[] = [];
   private readonly sharedMats: THREE.Material[] = [];
+  private readonly sharedTextures: THREE.Texture[] = [];
   private readonly scene: THREE.Scene;
   private readonly nsAvenues: number[];
   private readonly ewStreets: number[];
@@ -556,13 +854,35 @@ export class PedestrianSystem {
       geos.sleeveGeo,
       geos.armGeo,
       geos.handGeo,
-      geos.phoneGeo,
+      geos.phoneBodyGeo,
+      geos.phoneScreenGeo,
+      geos.phoneCamBumpGeo,
+      geos.phoneCamLensGeo,
       geos.capDomeGeo,
       geos.capBrimGeo,
+      geos.bucketHatGeo,
+      geos.bucketBandGeo,
       geos.glassesBarGeo,
       geos.glassesTempleGeo,
       geos.bagPouchGeo,
       geos.bagStrapGeo,
+      geos.strapBuckleGeo,
+      geos.backpackBodyGeo,
+      geos.backpackPocketGeo,
+      geos.backpackZipGeo,
+      geos.backpackLoopGeo,
+      geos.backpackStrapLeftGeo,
+      geos.backpackStrapRightGeo,
+      geos.toteBodyGeo,
+      geos.toteOpeningGeo,
+      geos.toteHandleLeftInnerGeo,
+      geos.toteHandleLeftOuterGeo,
+      geos.toteHandleRightInnerGeo,
+      geos.toteHandleRightOuterGeo,
+      geos.watchBandGeo,
+      geos.watchCaseGeo,
+      geos.watchDialGeo,
+      geos.wristCuffGeo,
       geos.canopyGeo,
       geos.poleGeo,
       geos.ferruleGeo,
@@ -607,11 +927,23 @@ export class PedestrianSystem {
     const bagMats = BAG_COLORS.map(
       (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.84, metalness: 0.02 }),
     );
+    const backpackMats = BACKPACK_COLORS.map(
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.03 }),
+    );
+    const toteMats = TOTE_COLORS.map(
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0.0 }),
+    );
     const capMats = CAP_COLORS.map(
       (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.86, metalness: 0.0 }),
     );
+    const bucketHatMats = BUCKET_HAT_COLORS.map(
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0.0 }),
+    );
     const tieMats = TIE_COLORS.map(
       (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.0 }),
+    );
+    const cuffMats = CUFF_COLORS.map(
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.68, metalness: 0.06 }),
     );
 
     const beltMat = new THREE.MeshStandardMaterial({ color: '#261e19', roughness: 0.62, metalness: 0.08 });
@@ -621,11 +953,22 @@ export class PedestrianSystem {
     const poleMat = new THREE.MeshStandardMaterial({ color: '#4b5563', metalness: 0.82, roughness: 0.32 });
     const handleMat = new THREE.MeshStandardMaterial({ color: '#3b2b20', roughness: 0.55, metalness: 0.05 });
     const glassesMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.16, metalness: 0.78 });
-    const phoneMat = new THREE.MeshStandardMaterial({
-      color: '#111827',
-      emissive: '#38bdf8',
-      emissiveIntensity: 0.75,
-      roughness: 0.25,
+    const strapWebbingMat = new THREE.MeshStandardMaterial({ color: '#23272e', roughness: 0.85, metalness: 0.02 });
+    const toteInteriorMat = new THREE.MeshStandardMaterial({ color: '#221f1c', roughness: 0.96, metalness: 0.0 });
+    const phoneChassisMat = new THREE.MeshStandardMaterial({ color: '#2a2f39', roughness: 0.34, metalness: 0.74 });
+    const phoneBumpMat = new THREE.MeshStandardMaterial({ color: '#1b2028', roughness: 0.28, metalness: 0.82 });
+    const phoneScreenTex = createPhoneScreenTexture();
+    if (phoneScreenTex) {
+      this.sharedTextures.push(phoneScreenTex);
+    }
+    const phoneScreenMat = new THREE.MeshStandardMaterial({
+      color: phoneScreenTex ? '#d9e0ea' : '#1b2432',
+      map: phoneScreenTex ?? undefined,
+      emissive: phoneScreenTex ? '#d4e2f0' : '#263447',
+      emissiveMap: phoneScreenTex ?? undefined,
+      emissiveIntensity: phoneScreenTex ? 0.28 : 0.18,
+      roughness: 0.18,
+      metalness: 0.06,
     });
 
     this.sharedMats.push(
@@ -636,8 +979,12 @@ export class PedestrianSystem {
       ...shoeMats,
       ...canopyMats,
       ...bagMats,
+      ...backpackMats,
+      ...toteMats,
       ...capMats,
+      ...bucketHatMats,
       ...tieMats,
+      ...cuffMats,
       beltMat,
       eyeMat,
       buckleMat,
@@ -645,13 +992,18 @@ export class PedestrianSystem {
       poleMat,
       handleMat,
       glassesMat,
-      phoneMat,
+      strapWebbingMat,
+      toteInteriorMat,
+      phoneChassisMat,
+      phoneBumpMat,
+      phoneScreenMat,
     );
 
     const routes = layout.pedestrianRoutes;
     const regularSpots = buildRegularSpots(layout);
     const regularCount = regularSpots.length > 0 ? Math.round(count * 0.25) : 0;
     let regularsAssigned = 0;
+    let bucketHatsAssigned = 0;
 
     for (let i = 0; i < count; i++) {
       const route = routes[i % routes.length];
@@ -750,7 +1102,11 @@ export class PedestrianSystem {
       headGroup.add(rightEar);
 
       // 3 distinct shared hair styles varied across NPCs
+      const isBaywalkStroller = x < -148;
       const hairStyle = (i * 7 + (i >> 2)) % 3;
+      const wearsCap = hairStyle === 0 && i % 5 === 1;
+      const wearsBucketHat = !wearsCap && isBaywalkStroller && hairStyle !== 2 && bucketHatsAssigned < 2;
+
       if (hairStyle === 0) {
         const hair = new THREE.Mesh(geos.hairShortGeo, hairMat);
         hair.castShadow = true;
@@ -759,9 +1115,11 @@ export class PedestrianSystem {
         const hairBase = new THREE.Mesh(geos.hairSweptBaseGeo, hairMat);
         hairBase.castShadow = true;
         headGroup.add(hairBase);
-        const hairCrest = new THREE.Mesh(geos.hairSweptCrestGeo, hairMat);
-        hairCrest.castShadow = true;
-        headGroup.add(hairCrest);
+        if (!wearsBucketHat) {
+          const hairCrest = new THREE.Mesh(geos.hairSweptCrestGeo, hairMat);
+          hairCrest.castShadow = true;
+          headGroup.add(hairCrest);
+        }
       } else {
         const hairBase = new THREE.Mesh(geos.hairPulledGeo, hairMat);
         hairBase.castShadow = true;
@@ -773,8 +1131,7 @@ export class PedestrianSystem {
         headGroup.add(hairTie);
       }
 
-      // Select accessories (~40% total silhouette variety without clutter)
-      const wearsCap = hairStyle === 0 && i % 5 === 1;
+      // Select accessories (~45% silhouette variety without clutter)
       if (wearsCap) {
         const capMat = capMats[(i * 3) % capMats.length];
         const capDome = new THREE.Mesh(geos.capDomeGeo, capMat);
@@ -783,6 +1140,14 @@ export class PedestrianSystem {
         const capBrim = new THREE.Mesh(geos.capBrimGeo, capMat);
         capBrim.castShadow = true;
         headGroup.add(capBrim);
+      } else if (wearsBucketHat) {
+        const hatMat = bucketHatMats[bucketHatsAssigned % bucketHatMats.length];
+        const hatMesh = new THREE.Mesh(geos.bucketHatGeo, hatMat);
+        hatMesh.castShadow = true;
+        headGroup.add(hatMesh);
+        const bandMesh = new THREE.Mesh(geos.bucketBandGeo, tieMats[(i + 1) % tieMats.length]);
+        headGroup.add(bandMesh);
+        bucketHatsAssigned++;
       }
 
       if (wearsSunglasses) {
@@ -797,21 +1162,82 @@ export class PedestrianSystem {
         headGroup.add(tRight);
       }
 
-      // Crossbody / shoulder tote bag (~25% of NPCs)
-      const wearsBag = i % 4 === 2;
-      if (wearsBag) {
+      // Mutually exclusive bag fits (20% backpack, 20% canvas tote, 20% crossbody sling, 40% none)
+      const bagRoll = i % 5;
+      let leftArmRestZ = ARM_REST_Z;
+      let rightArmRestZ = ARM_REST_Z;
+      if (bagRoll === 0) {
+        // Compact urban backpack hugging back torso cleanly with twin shoulder straps
+        const packMat = backpackMats[(i * 3) % backpackMats.length];
+        const body = new THREE.Mesh(geos.backpackBodyGeo, packMat);
+        body.position.set(0, 1.158, -0.172);
+        body.castShadow = true;
+        root.add(body);
+
+        const pocket = new THREE.Mesh(geos.backpackPocketGeo, strapWebbingMat);
+        pocket.position.set(0, 1.08, -0.236);
+        pocket.castShadow = true;
+        root.add(pocket);
+
+        const zip = new THREE.Mesh(geos.backpackZipGeo, buckleMat);
+        zip.position.set(0, 1.116, -0.258);
+        root.add(zip);
+
+        const topLoop = new THREE.Mesh(geos.backpackLoopGeo, strapWebbingMat);
+        topLoop.position.set(0, 1.326, -0.158);
+        root.add(topLoop);
+
+        const strapL = new THREE.Mesh(geos.backpackStrapLeftGeo, strapWebbingMat);
+        root.add(strapL);
+        const strapR = new THREE.Mesh(geos.backpackStrapRightGeo, strapWebbingMat);
+        root.add(strapR);
+      } else if (bagRoll === 1) {
+        // Structured canvas shoulder tote hanging cleanly at hip/side with twin arched handles
+        const toteMat = toteMats[(i * 3 + 1) % toteMats.length];
+        const toteSide: -1 | 1 = i % 10 === 1 ? -1 : 1;
+        const toteBody = new THREE.Mesh(geos.toteBodyGeo, toteMat);
+        toteBody.position.set(toteSide * 0.204, 0.955, -0.025);
+        toteBody.rotation.z = toteSide * 0.06;
+        toteBody.castShadow = true;
+        root.add(toteBody);
+
+        const toteOpening = new THREE.Mesh(geos.toteOpeningGeo, toteInteriorMat);
+        toteOpening.position.set(toteSide * 0.195, 1.105, -0.025);
+        toteOpening.rotation.z = toteSide * 0.06;
+        root.add(toteOpening);
+
+        const hInner = new THREE.Mesh(
+          toteSide < 0 ? geos.toteHandleLeftInnerGeo : geos.toteHandleRightInnerGeo,
+          strapWebbingMat,
+        );
+        const hOuter = new THREE.Mesh(
+          toteSide < 0 ? geos.toteHandleLeftOuterGeo : geos.toteHandleRightOuterGeo,
+          strapWebbingMat,
+        );
+        root.add(hInner, hOuter);
+
+        // Give the carrying arm a subtle natural outward clearance around the tote
+        if (toteSide < 0) leftArmRestZ = ARM_REST_Z + 0.08;
+        else rightArmRestZ = ARM_REST_Z + 0.08;
+      } else if (bagRoll === 2) {
+        // Sleeker fitted crossbody sling with diagonal chest strap + metallic slider buckle
         const bagMat = bagMats[(i * 5) % bagMats.length];
-        const bagSide = i % 8 === 2 ? -1 : 1;
+        const bagSide: -1 | 1 = i % 10 === 2 ? -1 : 1;
         const pouch = new THREE.Mesh(geos.bagPouchGeo, bagMat);
-        pouch.position.set(bagSide * 0.198, 0.955, 0);
+        pouch.position.set(bagSide * 0.192, 0.952, 0);
         pouch.rotation.z = bagSide * 0.09;
         pouch.castShadow = true;
         root.add(pouch);
 
-        const strap = new THREE.Mesh(geos.bagStrapGeo, bagMat);
+        const strap = new THREE.Mesh(geos.bagStrapGeo, strapWebbingMat);
         strap.position.set(bagSide * 0.048, 1.185, 0);
         strap.rotation.z = bagSide * 0.51;
         root.add(strap);
+
+        const sBuckle = new THREE.Mesh(geos.strapBuckleGeo, buckleMat);
+        sBuckle.position.set(bagSide * 0.048, 1.185, 0.127);
+        sBuckle.rotation.z = bagSide * 0.51;
+        root.add(sBuckle);
       }
 
       // Articulated legs & grounded rounded shoes (hip socket pivot at y = 0.86)
@@ -846,7 +1272,7 @@ export class PedestrianSystem {
       // Articulated arms with real short-sleeve caps + tapered forearm + rounded hands
       const leftArm = new THREE.Group();
       leftArm.position.set(-0.215, 1.355, 0);
-      leftArm.rotation.z = -ARM_REST_Z;
+      leftArm.rotation.z = -leftArmRestZ;
       const leftSleeve = new THREE.Mesh(geos.sleeveGeo, shirtMat);
       leftSleeve.castShadow = true;
       leftArm.add(leftSleeve);
@@ -860,7 +1286,7 @@ export class PedestrianSystem {
 
       const rightArm = new THREE.Group();
       rightArm.position.set(0.215, 1.355, 0);
-      rightArm.rotation.z = ARM_REST_Z;
+      rightArm.rotation.z = rightArmRestZ;
       const rightSleeve = new THREE.Mesh(geos.sleeveGeo, shirtMat);
       rightSleeve.castShadow = true;
       rightArm.add(rightSleeve);
@@ -872,10 +1298,48 @@ export class PedestrianSystem {
       rightArm.add(rightHand);
       root.add(rightArm);
 
-      // Sleek phone prop tucked cleanly in right hand for checking-phone pose
-      const phoneProp = new THREE.Mesh(geos.phoneGeo, phoneMat);
-      phoneProp.position.set(0, -0.54, 0.056);
-      phoneProp.rotation.x = -0.35;
+      // Subtle wrist watch / leather cuff accessories on select NPCs
+      const wearsWatch = i % 3 === 0 || (isRegular && pose === 'phone');
+      if (wearsWatch) {
+        const onRightWrist = i % 9 === 0 && !(isRegular && pose === 'phone');
+        const wristArm = onRightWrist ? rightArm : leftArm;
+        const wristSide = onRightWrist ? 1 : -1;
+        const wBand = new THREE.Mesh(geos.watchBandGeo, i % 2 === 0 ? beltMat : strapWebbingMat);
+        wBand.position.set(0, -0.482, 0);
+        wristArm.add(wBand);
+        const wCase = new THREE.Mesh(geos.watchCaseGeo, buckleMat);
+        wCase.position.set(wristSide * 0.036, -0.482, 0.004);
+        wristArm.add(wCase);
+        const wDial = new THREE.Mesh(geos.watchDialGeo, glassesMat);
+        wDial.position.set(wristSide * 0.0375, -0.482, 0.004);
+        wristArm.add(wDial);
+      }
+      if (i % 5 === 3 || (wearsWatch && i % 4 === 0)) {
+        const cuffArm = wearsWatch ? rightArm : i % 2 === 0 ? leftArm : rightArm;
+        const cuff = new THREE.Mesh(geos.wristCuffGeo, cuffMats[i % cuffMats.length]);
+        cuff.position.set(0, -0.48, 0);
+        cuffArm.add(cuff);
+      }
+
+      // Refined pocket smartphone prop (dark slate chassis + muted OLED UI screen + dual-camera bump)
+      // Oriented cleanly toward the NPC's eyes during the checking-phone pose
+      const phoneProp = new THREE.Group();
+      const phoneBody = new THREE.Mesh(geos.phoneBodyGeo, phoneChassisMat);
+      phoneProp.add(phoneBody);
+      const phoneScreen = new THREE.Mesh(geos.phoneScreenGeo, phoneScreenMat);
+      phoneScreen.position.z = 0.0048;
+      phoneProp.add(phoneScreen);
+      const camBump = new THREE.Mesh(geos.phoneCamBumpGeo, phoneBumpMat);
+      camBump.position.set(-0.015, 0.044, -0.0068);
+      phoneProp.add(camBump);
+      const camLensTop = new THREE.Mesh(geos.phoneCamLensGeo, glassesMat);
+      camLensTop.position.set(-0.015, 0.05, -0.0074);
+      phoneProp.add(camLensTop);
+      const camLensBot = new THREE.Mesh(geos.phoneCamLensGeo, glassesMat);
+      camLensBot.position.set(-0.015, 0.038, -0.0074);
+      phoneProp.add(camLensBot);
+      phoneProp.position.set(0, -0.528, 0.044);
+      phoneProp.rotation.set(1.88, Math.PI + 0.36, 0);
       phoneProp.visible = isRegular && pose === 'phone';
       rightArm.add(phoneProp);
 
@@ -914,6 +1378,8 @@ export class PedestrianSystem {
         rightLeg,
         leftArm,
         rightArm,
+        leftArmRestZ,
+        rightArmRestZ,
         phoneProp,
         umbrella,
         contactShadow,
@@ -1108,7 +1574,8 @@ export class PedestrianSystem {
 
       let targetLeftArmX = -swing * 0.72;
       let targetRightArmX = swing * 0.72;
-      let targetRightArmZ = ARM_REST_Z;
+      let targetLeftArmZ = -a.leftArmRestZ;
+      let targetRightArmZ = a.rightArmRestZ;
 
       if (isIdleStanding && a.isRegular && a.umbrellaScale <= 0.25) {
         if (a.pose === 'wave') {
@@ -1132,6 +1599,7 @@ export class PedestrianSystem {
       }
 
       a.leftArm.rotation.x = THREE.MathUtils.lerp(a.leftArm.rotation.x, targetLeftArmX, armLerp);
+      a.leftArm.rotation.z = THREE.MathUtils.lerp(a.leftArm.rotation.z, targetLeftArmZ, armLerp);
       a.rightArm.rotation.x = THREE.MathUtils.lerp(a.rightArm.rotation.x, targetRightArmX, armLerp);
       a.rightArm.rotation.z = THREE.MathUtils.lerp(a.rightArm.rotation.z, targetRightArmZ, armLerp);
 
@@ -1158,5 +1626,6 @@ export class PedestrianSystem {
     }
     for (const g of this.sharedGeos) g.dispose();
     for (const m of this.sharedMats) m.dispose();
+    for (const t of this.sharedTextures) t.dispose();
   }
 }

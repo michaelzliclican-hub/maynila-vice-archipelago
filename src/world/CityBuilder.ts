@@ -3674,7 +3674,7 @@ export function buildCity(
     const arch = trunkArchetypes[archIdx];
     const scale = p.height / PALM_REF_H;
     const isBeachPalm = p.z < -300;
-    const surfaceY = isBeachPalm ? 0.03 : p.x < -140 ? PROM_Y : PLAZA_Y;
+    const surfaceY = isBeachPalm ? 0.008 : p.x < -140 ? PROM_Y : PLAZA_Y;
     const baseY = surfaceY - 0.04;
 
     arch.bucket.pushTRS(p.x, baseY, p.z, 0, p.leanDir, 0, scale, scale, scale);
@@ -4499,12 +4499,17 @@ export function buildCity(
         color: '#c9b38c',
         roughness: 0.94,
         metalness: 0.01,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       }),
     );
-    const sandGeo = trackGeo(new THREE.CylinderGeometry(1, 1.06, 0.28, 24));
+    // Thin disc aligned flush with landmass Rapier collider (top at y = 0.008, bottom at -0.032)
+    // so feet, tires, and shadows rest on the sand without sinking or z-fighting.
+    const sandGeo = trackGeo(new THREE.CylinderGeometry(1, 1.06, 0.04, 24));
     const sandMesh = new THREE.Mesh(sandGeo, sandMat);
     sandMesh.scale.set(cove.radiusX, 1, cove.radiusZ);
-    sandMesh.position.set(cove.cx, 0.06, cove.cz);
+    sandMesh.position.set(cove.cx, -0.012, cove.cz);
     sandMesh.receiveShadow = true;
     group.add(sandMesh);
 
@@ -4517,7 +4522,7 @@ export function buildCity(
     );
     for (const b of cove.boulders) {
       const rock = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(b.r, 0)), boulderMat);
-      rock.position.set(b.x, b.r * 0.42, b.z);
+      rock.position.set(b.x, b.r * 0.32, b.z);
       rock.scale.set(1.2, 0.72, 1.0);
       rock.castShadow = true;
       rock.receiveShadow = true;

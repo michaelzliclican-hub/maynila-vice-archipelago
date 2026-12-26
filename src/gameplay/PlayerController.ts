@@ -518,8 +518,10 @@ export class PlayerController {
     }
 
     if (!simPaused && this.currentSpeed > 0.05) {
+      // Allow full Phase 2 map travel: Sunset Pier (west x >= -238), East Ring sidewalk (x <= 200),
+      // North Harbor / Tropical Cove / Port Yard / Pasig Bridges (z >= -410), South Heritage Blvd (z <= 220)
       this.position.x = THREE.MathUtils.clamp(this.position.x + this.moveDir.x * this.currentSpeed * dt, -238, 200);
-      this.position.z = THREE.MathUtils.clamp(this.position.z + this.moveDir.z * this.currentSpeed * dt, -230, 220);
+      this.position.z = THREE.MathUtils.clamp(this.position.z + this.moveDir.z * this.currentSpeed * dt, -410, 220);
 
       const onPier = this.position.z >= -15 && this.position.z <= 15 && this.position.x >= -240;
       if (!onPier && this.position.x < -172.5) {

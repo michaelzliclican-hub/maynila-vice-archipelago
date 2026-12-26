@@ -47,10 +47,14 @@ function getSurfaceGroundHeight(x: number, z: number): number {
       if (Math.abs(z - sz) <= 8) return 0.09;
     }
   }
-  if (z >= -340 && z <= 200) {
+  if (z >= -220 && z <= 200) {
     for (const ave of NS_AVENUES) {
       if (Math.abs(x - ave.x) <= ave.halfWidth) return 0.08;
     }
+  }
+  // Pasig bridges extending Ayala (x = -30) & Intramuros (x = 70) northward to North Harbor (z in [-338, -206])
+  if (z >= -338 && z <= -206 && (Math.abs(x + 30) <= 8 || Math.abs(x - 70) <= 8)) {
+    return 0.08;
   }
   return 0.0;
 }
@@ -1000,7 +1004,7 @@ export class DrivableVehicle {
       }
     }
     const surfaceY = getSurfaceGroundHeight(pos.x, pos.z);
-    const groundY = Math.max(surfaceY, 0.09, rampContactY);
+    const groundY = Math.max(surfaceY, 0.0, rampContactY);
     const shadowY = groundY + 0.015;
     _tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
     _tmpFwd.set(0, 0, 1).applyQuaternion(_tmpQuat);

@@ -1006,7 +1006,7 @@ export class MaynilaEngine {
           return {
             x: THREE.MathUtils.clamp(this.camera.position.x + forward.x * 14, -170, 190),
             y: 1.8,
-            z: THREE.MathUtils.clamp(this.camera.position.z + forward.z * 14, -220, 210),
+            z: THREE.MathUtils.clamp(this.camera.position.z + forward.z * 14, -410, 210),
           };
         }
         return {
@@ -1299,8 +1299,13 @@ export class MaynilaEngine {
         return;
       }
       case 'ABANDON_MISSION': {
-        this.missions.abandonMission();
-        store.showToast('Mission abandoned');
+        const abandoned = this.missions.abandonMission();
+        if (abandoned?.startWantedStars && abandoned.startWantedStars > 0) {
+          this.wanted.clear();
+          store.showToast('Mission abandoned — wanted cleared');
+        } else {
+          store.showToast('Mission abandoned');
+        }
         this.syncUIState();
         return;
       }
