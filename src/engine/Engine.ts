@@ -71,6 +71,8 @@ import { PedestrianSystem } from '@/gameplay/PedestrianSystem';
 import { DestructiblePropsSystem } from '@/gameplay/DestructiblePropsSystem';
 import { WantedSystem } from '@/gameplay/WantedSystem';
 import { MissionSystem } from '@/gameplay/MissionSystem';
+import { RaceSystem } from '@/gameplay/RaceSystem';
+import { AchievementSystem } from '@/gameplay/AchievementSystem';
 import { BoatController, DEFAULT_BOAT_SPECS } from '@/gameplay/BoatController';
 import { SurfaceFxSystem } from '@/gameplay/SurfaceFxSystem';
 import { AmbientPropsSystem } from '@/gameplay/AmbientPropsSystem';
@@ -129,6 +131,8 @@ export class MaynilaEngine {
   private props!: DestructiblePropsSystem;
   private wanted!: WantedSystem;
   private missions!: MissionSystem;
+  private races!: RaceSystem;
+  private achievements!: AchievementSystem;
   private boats!: BoatController;
   private surfaceFx!: SurfaceFxSystem;
   private ambientProps!: AmbientPropsSystem;
@@ -148,6 +152,13 @@ export class MaynilaEngine {
   private wantedGroup: THREE.Object3D | null = null;
   private missionGroup: THREE.Object3D | null = null;
   private readonly normalizedGeometries = new WeakSet<THREE.BufferGeometry>();
+  private maxWantedStarsSeen = 0;
+  private hasCustomGarage = false;
+  private hasTakenPhoto = false;
+  private hasBoardedBoat = false;
+  private hasDrivenNight = false;
+  private totalRaceWins = 0;
+  private achAccum = 0;
   private skidAccum = 0;
   private driftPuffAccum = 0;
   private hoodSteamAccum = 0;
@@ -293,6 +304,12 @@ export class MaynilaEngine {
         : null;
     this.missions = new MissionSystem(this.scene);
     this.missionGroup = this.scene.getObjectByName('mission-beacons') ?? null;
+    this.races = new RaceSystem(this.scene, this.textures);
+    const raceRoot = this.scene.getObjectByName('race-system-root');
+    if (raceRoot) this.ensureObjectNormals(raceRoot);
+    this.achievements = new AchievementSystem();
+    this.hasCustomGarage = this.checkHasCustomGarage();
+    this.totalRaceWins = this.races.getSummaries().reduce((s, r) => s + r.wins, 0);
     this.boats = new BoatController(this.scene, DEFAULT_BOAT_SPECS);
     this.surfaceFx = new SurfaceFxSystem(this.scene);
     this.ambientProps = new AmbientPropsSystem(this.scene, this.layout);
@@ -400,6 +417,8 @@ export class MaynilaEngine {
         ),
         wanted: this.wanted.getState(),
         mission: this.missions.getState(),
+        race: this.races.getState(),
+        achievementsUnlocked: this.achievements.getUnlockedCount(),
         progress: this.missions.getProgress(),
         radio: this.audio.getRadioState(),
         photoMode: { ...this.photoMode },
@@ -510,6 +529,7 @@ export class MaynilaEngine {
       this.player.exitVehicle();
     }
     this.activeBoatId = snap.id;
+    this.hasBoardedBoat = true;
     this.boatOrbitYaw = snap.yaw;
     this.player.mesh.visible = false;
     this.player.setContactShadowVisible(false);
@@ -541,6 +561,22 @@ export class MaynilaEngine {
     if (toast) {
       useGameStore.getState().showToast('Stepped ashore');
     }
+  }
+
+  private checkHasCustomGarage(): boolean {
+    for (const entry of Object.values(this.garage.byType)) {
+      if (
+        entry.look.paintId !== 'stock' ||
+        entry.look.finish !== 'gloss' ||
+        entry.look.underglow !== 'off' ||
+        entry.tuning.engineLevel > 1 ||
+        entry.tuning.gripLevel > 1 ||
+        entry.tuning.boostLevel > 1
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private ensureObjectNormals(root: THREE.Object3D): void {
@@ -1315,6 +1351,62 @@ export class MaynilaEngine {
         this.syncUIState();
         return;
       }
+      case 'START_RACE': {
+        this.audio.unlock();
+        const abandonedMission = this.missions.abandonMission();
+        if (abandonedMission?.startWantedStars && abandonedMission.startWantedStars > 0) {
+          this.wanted.clear();
+        }
+        const started = this.races.startRace(cmd.raceId);
+        if (!started) {
+          store.showToast('Race not found');
+          return;
+        }
+        store.setStudioOpen(false);
+        this.gameMode = 'play';
+        this.input.setGameMode('play');
+        if (started.mode === 'boat') {
+          if (this.player.activeVehicle) {
+            this.player.exitVehicle();
+          }
+          this.boats.reset();
+          this.boardBoat('boat-bangka-pier');
+          store.showToast('Boarded Manila Bay Bangka — Regatta starting!');
+        } else {
+          if (this.activeBoatId) {
+            this.exitActiveBoat(false);
+          }
+          if (!this.player.activeVehicle) {
+            const raceCar =
+              this.vehicles.find((v) => v.id === 'hero-sportscar') ?? this.vehicles[0];
+            if (raceCar) {
+              this.player.enterVehicle(raceCar);
+            }
+          }
+          this.player.teleport(
+            new THREE.Vector3(started.startPos.x, started.startPos.y, started.startPos.z),
+            started.startYaw,
+          );
+          this.prevPlayerPos.copy(this.player.position);
+          this.hasPrevPlayerPos = true;
+          store.showToast(`Race: ${started.title}`);
+        }
+        this.ensureSceneGeometryNormals();
+        this.syncUIState();
+        return;
+      }
+      case 'ABANDON_RACE': {
+        this.races.abandonRace();
+        store.showToast('Race abandoned');
+        this.syncUIState();
+        return;
+      }
+      case 'RESET_ACHIEVEMENTS': {
+        this.achievements.reset();
+        store.showToast('Trophies reset');
+        this.syncUIState();
+        return;
+      }
       case 'SET_RADIO_STATION': {
         this.audio.unlock();
         const radioState = this.audio.setRadioStation(cmd.stationId);
@@ -1402,6 +1494,7 @@ export class MaynilaEngine {
       }
       case 'TAKE_SCREENSHOT': {
         this.audio.unlock();
+        this.hasTakenPhoto = true;
         this.pendingScreenshot = true;
         return;
       }
@@ -1458,6 +1551,7 @@ export class MaynilaEngine {
           return;
         }
         this.garage = setVehiclePaint(this.garage, cmd.vehicleType, cmd.paintId);
+        this.hasCustomGarage = true;
         const entry = this.garage.byType[cmd.vehicleType];
         for (const v of this.vehicles) {
           if (v.type === cmd.vehicleType) v.applyCustomLook(entry.look);
@@ -1483,6 +1577,7 @@ export class MaynilaEngine {
           return;
         }
         this.garage = setVehicleFinish(this.garage, cmd.vehicleType, cmd.finish);
+        this.hasCustomGarage = true;
         const entry = this.garage.byType[cmd.vehicleType];
         for (const v of this.vehicles) {
           if (v.type === cmd.vehicleType) v.applyCustomLook(entry.look);
@@ -1508,6 +1603,7 @@ export class MaynilaEngine {
           return;
         }
         this.garage = setVehicleUnderglow(this.garage, cmd.vehicleType, cmd.underglow);
+        this.hasCustomGarage = true;
         const entry = this.garage.byType[cmd.vehicleType];
         for (const v of this.vehicles) {
           if (v.type === cmd.vehicleType) v.applyCustomLook(entry.look);
@@ -1538,6 +1634,7 @@ export class MaynilaEngine {
         }
         const res = upgradeVehicleTuning(this.garage, cmd.vehicleType, cmd.stat);
         this.garage = res.nextState;
+        this.hasCustomGarage = true;
         const entry = this.garage.byType[cmd.vehicleType];
         for (const v of this.vehicles) {
           if (v.type === cmd.vehicleType) v.applyTuning(entry.tuning);
@@ -1573,6 +1670,7 @@ export class MaynilaEngine {
           this.player.setContactShadowVisible(this.graphics.contactShadows);
         }
         this.boats.reset();
+        this.races.abandonRace();
         this.stunts.reset();
         this.surfaceFx.clear();
         this.skidAccum = 0;
@@ -1772,18 +1870,21 @@ export class MaynilaEngine {
           }
         }
         let boatHandledExit = false;
+        const raceCountdown = this.races.getState().status === 'countdown';
         if (this.gameMode === 'play') {
           if (this.activeBoatId) {
             if (this.input.consumePress('KeyE') || this.input.consumePress('KeyF')) {
               this.exitActiveBoat(true);
               boatHandledExit = true;
             } else {
-              const throttle =
-                (this.input.isDown('KeyW') || this.input.isDown('ArrowUp') ? 1 : 0) -
-                (this.input.isDown('KeyS') || this.input.isDown('ArrowDown') ? 1 : 0);
-              const steer =
-                (this.input.isDown('KeyA') || this.input.isDown('ArrowLeft') ? 1 : 0) -
-                (this.input.isDown('KeyD') || this.input.isDown('ArrowRight') ? 1 : 0);
+              const throttle = raceCountdown
+                ? 0
+                : (this.input.isDown('KeyW') || this.input.isDown('ArrowUp') ? 1 : 0) -
+                  (this.input.isDown('KeyS') || this.input.isDown('ArrowDown') ? 1 : 0);
+              const steer = raceCountdown
+                ? 0
+                : (this.input.isDown('KeyA') || this.input.isDown('ArrowLeft') ? 1 : 0) -
+                  (this.input.isDown('KeyD') || this.input.isDown('ArrowRight') ? 1 : 0);
               const mouse = this.input.consumeMouseDelta();
               const snap = this.boats.stepActiveBoat(
                 this.activeBoatId,
@@ -1843,7 +1944,7 @@ export class MaynilaEngine {
             this.camera,
             this.vehicles,
             this.gameMode,
-            false,
+            raceCountdown,
             vehicleLightFactor,
           );
           if (playerResult.enteredOrExited === 'enter') {
@@ -2011,6 +2112,69 @@ export class MaynilaEngine {
             this.audio.playCheckpoint();
             useGameStore.getState().showToast('Slalom Buoy Gate +350!');
           }
+
+          const raceRes = this.races.update(
+            FIXED_DT,
+            this.player.position,
+            this.elapsed,
+            atmo.rainIntensity,
+          );
+          if (raceRes.event === 'countdown_tick') {
+            this.audio.playRaceCountdown(false);
+          } else if (raceRes.event === 'go') {
+            this.audio.playRaceCountdown(true);
+          } else if (raceRes.event === 'gate') {
+            this.audio.playCheckpoint();
+          } else if (raceRes.event === 'lap') {
+            this.audio.playLapChime();
+            const rs = this.races.getState();
+            useGameStore.getState().showToast(`LAP ${rs.lap}/${rs.totalLaps}`);
+          } else if (raceRes.event === 'finished') {
+            if (raceRes.prizePhp && raceRes.prizePhp > 0) {
+              this.missions.addCash(raceRes.prizePhp);
+            }
+            const finishPos = raceRes.finishPosition ?? 4;
+            this.audio.playPodiumFinish(finishPos <= 3);
+            this.totalRaceWins = this.races.getSummaries().reduce((s, r) => s + r.wins, 0);
+            useGameStore
+              .getState()
+              .showToast(
+                `P${finishPos} Finish!${raceRes.prizePhp ? ` +₱${raceRes.prizePhp.toLocaleString()}` : ''}`,
+              );
+          }
+
+          if (wantedState.stars > this.maxWantedStarsSeen) {
+            this.maxWantedStarsSeen = wantedState.stars;
+          }
+          if (atmo.nightFactor > 0.55 && stuntSpeedKmh > 10) {
+            this.hasDrivenNight = true;
+          }
+
+          this.achAccum += FIXED_DT;
+          if (this.achAccum >= 0.5) {
+            this.achAccum = 0;
+            const prog = this.missions.getProgress();
+            const sStats = this.stunts.getStats();
+            const ach = this.achievements.evaluate({
+              cashPhp: prog.cashPhp,
+              totalDistanceKm: prog.totalDistanceKm,
+              missionsCompleted: prog.totalMissionsCompleted,
+              bestComboScore: sStats.bestComboScore,
+              bestAirTimeSec: sStats.bestAirTimeSec,
+              buoysCleared: sStats.buoysCleared,
+              maxWantedStars: this.maxWantedStarsSeen,
+              propsBroken: this.props.getBrokenCount(),
+              raceWins: this.totalRaceWins,
+              hasCustomGarage: this.hasCustomGarage,
+              hasTakenPhoto: this.hasTakenPhoto,
+              hasBoardedBoat: this.hasBoardedBoat,
+              hasDrivenNight: this.hasDrivenNight,
+            });
+            if (ach.newlyUnlocked.length > 0) {
+              this.missions.addCash(ach.totalBonusPhp);
+              this.audio.playAchievement();
+            }
+          }
         }
       } else {
         this.player.update(FIXED_DT, this.input, this.camera, this.vehicles, this.gameMode, true);
@@ -2023,6 +2187,8 @@ export class MaynilaEngine {
 
       this.input.endFrame();
     }
+
+    this.achievements.tick(rawDt);
 
     // Smooth per-frame vehicle FX (Monsoon rear-tire water-spray rooster tails + exhaust wisps + PNP lightbars)
     if (!this.simPaused) {
@@ -2177,11 +2343,16 @@ export class MaynilaEngine {
       boatBlips: this.boats.getBlips(),
       repairBayBlips: this.ambientProps.getRepairBayBlips(),
       buoyBlips: this.stunts.getBuoyBlips(),
+      raceBlips: this.races.getBlips(),
       garage: this.garage,
       stuntCombo: this.stunts.getComboState(),
       stuntStats: this.stunts.getStats(),
       mission: this.missions.getState(),
       missionSummaries: this.missions.getSummaries(),
+      race: this.races.getState(),
+      raceSummaries: this.races.getSummaries(),
+      achievements: this.achievements.getSummaries(),
+      achievementToast: this.achievements.getActiveToast(),
       progress: this.missions.getProgress(),
       radio: this.audio.getRadioState(),
       photoMode: { ...this.photoMode },
@@ -2281,6 +2452,7 @@ export class MaynilaEngine {
     this.stunts?.dispose();
     this.surfaceFx?.dispose();
     this.boats?.dispose();
+    this.races?.dispose();
     this.missions?.dispose();
     this.wanted?.dispose();
     this.props?.dispose();

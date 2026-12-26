@@ -5,6 +5,8 @@ import {
   GRAPHICS_PRESETS,
   loadGraphicsSettings,
   sanitizeGraphicsSettings,
+  type AchievementSummary,
+  type AchievementToast,
   type CameraPreset,
   type CommandRecord,
   type DistrictId,
@@ -18,6 +20,8 @@ import {
   type MissionSummary,
   type PhotoModeState,
   type ProgressState,
+  type RaceState,
+  type RaceSummary,
   type RadioState,
   type RendererBackend,
   type StuntComboState,
@@ -96,11 +100,16 @@ export interface GameUIState {
   boatBlips: MinimapBlip[];
   repairBayBlips: MinimapBlip[];
   buoyBlips: MinimapBlip[];
+  raceBlips: MinimapBlip[];
   garage: GarageState;
   stuntCombo: StuntComboState;
   stuntStats: StuntStatsState;
   mission: MissionState;
   missionSummaries: MissionSummary[];
+  race: RaceState;
+  raceSummaries: RaceSummary[];
+  achievements: AchievementSummary[];
+  achievementToast: AchievementToast | null;
   progress: ProgressState;
   radio: RadioState;
   photoMode: PhotoModeState;
@@ -163,6 +172,7 @@ export const useGameStore = create<GameUIState>((set, get) => ({
   boatBlips: [],
   repairBayBlips: [],
   buoyBlips: [],
+  raceBlips: [],
   garage: createDefaultGarageState(),
   stuntCombo: {
     active: false,
@@ -196,6 +206,28 @@ export const useGameStore = create<GameUIState>((set, get) => ({
     resultBannerTimer: 0,
   },
   missionSummaries: [],
+  race: {
+    status: 'idle',
+    activeRaceId: null,
+    activeTitle: null,
+    mode: 'car',
+    countdownSec: 0,
+    lastCountdownBeep: 0,
+    lap: 1,
+    totalLaps: 1,
+    gateIndex: 0,
+    totalGates: 0,
+    position: 1,
+    totalRacers: 4,
+    elapsedSec: 0,
+    distanceToGate: 0,
+    finishPosition: null,
+    lastPrizePhp: 0,
+    resultBannerTimer: 0,
+  },
+  raceSummaries: [],
+  achievements: [],
+  achievementToast: null,
   progress: {
     cashPhp: 0,
     completedMissionIds: [],

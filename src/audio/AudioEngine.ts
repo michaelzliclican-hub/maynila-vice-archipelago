@@ -371,6 +371,161 @@ export class AudioEngine {
     click.stop(now + 0.04);
   }
 
+  playRaceCountdown(isGo: boolean): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (!isGo) {
+      // Crisp 440Hz countdown beep (3 / 2 / 1)
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(440, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.18);
+      return;
+    }
+
+    // Bright uplifting dual-osc 880Hz + 1320Hz GO! chord
+    const tones: Array<{ freq: number; type: OscillatorType; peak: number }> = [
+      { freq: 880, type: 'triangle', peak: 0.15 },
+      { freq: 1320, type: 'sine', peak: 0.12 },
+    ];
+    tones.forEach(({ freq, type, peak }) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.45);
+    });
+  }
+
+  playLapChime(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 739.99, 880]; // D5 -> F#5 -> A5
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.075;
+      const isLast = i === notes.length - 1;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = isLast ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.15, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (isLast ? 0.44 : 0.3));
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + (isLast ? 0.46 : 0.32));
+    });
+  }
+
+  playAchievement(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 -> E5 -> G5 -> C6
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.07;
+      const isLast = i === notes.length - 1;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = isLast ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.14, t + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (isLast ? 0.72 : 0.42));
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + (isLast ? 0.75 : 0.45));
+    });
+
+    // Subtle golden shimmer overtone on the final C6
+    const shimmer = this.ctx.createOscillator();
+    const shimmerGain = this.ctx.createGain();
+    const shimmerStart = now + (notes.length - 1) * 0.07;
+    shimmer.type = 'sine';
+    shimmer.frequency.setValueAtTime(2093, shimmerStart); // C7
+    shimmerGain.gain.setValueAtTime(0.001, shimmerStart);
+    shimmerGain.gain.linearRampToValueAtTime(0.055, shimmerStart + 0.025);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.001, shimmerStart + 0.68);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(this.masterGain);
+    shimmer.start(shimmerStart);
+    shimmer.stop(shimmerStart + 0.7);
+  }
+
+  playPodiumFinish(won: boolean): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (won) {
+      // Celebratory major fanfare (1st-3rd podium)
+      const events: Array<{ freq: number; delay: number; dur: number; type: OscillatorType; peak: number }> = [
+        { freq: 523.25, delay: 0.0, dur: 0.16, type: 'triangle', peak: 0.13 }, // C5
+        { freq: 659.25, delay: 0.1, dur: 0.16, type: 'triangle', peak: 0.13 }, // E5
+        { freq: 783.99, delay: 0.2, dur: 0.18, type: 'triangle', peak: 0.14 }, // G5
+        // Sustained major resolution chord
+        { freq: 523.25, delay: 0.34, dur: 0.72, type: 'triangle', peak: 0.1 }, // C5
+        { freq: 659.25, delay: 0.34, dur: 0.72, type: 'triangle', peak: 0.1 }, // E5
+        { freq: 783.99, delay: 0.34, dur: 0.72, type: 'triangle', peak: 0.1 }, // G5
+        { freq: 1046.5, delay: 0.34, dur: 0.82, type: 'sine', peak: 0.14 }, // C6
+      ];
+      events.forEach(({ freq, delay, dur, type, peak }) => {
+        if (!this.ctx || !this.masterGain) return;
+        const t = now + delay;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(peak, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + dur + 0.03);
+      });
+      return;
+    }
+
+    // Gentle descending two-note chord otherwise
+    const notes: Array<{ freq: number; delay: number; dur: number }> = [
+      { freq: 392.0, delay: 0.0, dur: 0.5 }, // G4
+      { freq: 329.63, delay: 0.16, dur: 0.56 }, // E4
+    ];
+    notes.forEach(({ freq, delay, dur }) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.03);
+    });
+  }
+
   dispose(): void {
     this.radio.dispose();
     try {

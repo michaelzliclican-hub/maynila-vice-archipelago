@@ -51,6 +51,7 @@ export const Minimap = memo(function Minimap() {
   const boatBlips = useGameStore((s) => s.boatBlips);
   const repairBayBlips = useGameStore((s) => s.repairBayBlips);
   const buoyBlips = useGameStore((s) => s.buoyBlips);
+  const raceBlips = useGameStore((s) => s.raceBlips);
   const wanted = useGameStore((s) => s.wanted);
   const district = useGameStore((s) => s.district);
 
@@ -69,18 +70,22 @@ export const Minimap = memo(function Minimap() {
       missionBlips.length +
       boatBlips.length +
       repairBayBlips.length +
-      buoyBlips.length;
+      buoyBlips.length +
+      raceBlips.length;
     const blipSignature = hashBlips(
-      buoyBlips,
+      raceBlips,
       hashBlips(
-        repairBayBlips,
+        buoyBlips,
         hashBlips(
-          boatBlips,
+          repairBayBlips,
           hashBlips(
-            missionBlips,
+            boatBlips,
             hashBlips(
-              policeBlips,
-              hashBlips(trafficBlips, hashBlips(vehicleBlips, 0x12345678)),
+              missionBlips,
+              hashBlips(
+                policeBlips,
+                hashBlips(trafficBlips, hashBlips(vehicleBlips, 0x12345678)),
+              ),
             ),
           ),
         ),
@@ -386,6 +391,41 @@ export const Minimap = memo(function Minimap() {
       }
     }
 
+    // Race rival dots & pulsing teal-gold race gate beacon
+    for (const rb of raceBlips) {
+      const p = toLocal(rb.x, rb.z);
+      if (rb.kind === 'racer') {
+        ctx.fillStyle = rb.color ?? '#e879f9';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (rb.kind === 'race_gate') {
+        const dist = Math.hypot(p.x, p.y);
+        const maxR = radius - 9;
+        const gx = dist > maxR && dist > 0.001 ? (p.x / dist) * maxR : p.x;
+        const gy = dist > maxR && dist > 0.001 ? (p.y / dist) * maxR : p.y;
+
+        ctx.fillStyle = `rgba(45, 212, 191, ${(0.24 + pulse * 0.36).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 6.5 + pulse * 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = rb.color ?? '#2dd4bf';
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
 
     // Player heading chevron centered
@@ -426,7 +466,7 @@ export const Minimap = memo(function Minimap() {
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, boatBlips, repairBayBlips, buoyBlips, wanted.stars, district]);
+  }, [playerPos, playerYaw, vehicleBlips, trafficBlips, policeBlips, missionBlips, boatBlips, repairBayBlips, buoyBlips, raceBlips, wanted.stars, district]);
 
   return (
     <div className="relative pointer-events-none">

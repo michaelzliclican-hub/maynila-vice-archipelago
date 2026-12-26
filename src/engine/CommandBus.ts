@@ -100,6 +100,12 @@ function formatSummary(cmd: EngineCommand): string {
       return `Upgrade ${cmd.vehicleType} → ${cmd.stat}`;
     case 'RESET_VEHICLE_CUSTOM':
       return `Reset ${cmd.vehicleType} to stock`;
+    case 'START_RACE':
+      return `Start race → ${cmd.raceId}`;
+    case 'ABANDON_RACE':
+      return 'Abandon race';
+    case 'RESET_ACHIEVEMENTS':
+      return 'Reset achievements';
   }
 }
 

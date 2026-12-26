@@ -180,4 +180,26 @@ describe('CommandBus & Snapshot Serialization', () => {
     ]);
     expect(bus.getHistory(10)).toHaveLength(5);
   });
+
+  it('dispatches Phase 7 race and achievement commands with summaries', () => {
+    const bus = new CommandBus();
+    const received: string[] = [];
+
+    bus.setHandler((cmd) => {
+      received.push(cmd.type);
+      return undefined;
+    });
+
+    const startRaceRec = bus.dispatch({ type: 'START_RACE', raceId: 'roxas_grand_prix' });
+    expect(startRaceRec.summary).toContain('roxas_grand_prix');
+
+    const abandonRaceRec = bus.dispatch({ type: 'ABANDON_RACE' });
+    expect(abandonRaceRec.summary).toMatch(/Abandon race/i);
+
+    const resetAchRec = bus.dispatch({ type: 'RESET_ACHIEVEMENTS' });
+    expect(resetAchRec.summary).toMatch(/Reset achievements/i);
+
+    expect(received).toEqual(['START_RACE', 'ABANDON_RACE', 'RESET_ACHIEVEMENTS']);
+    expect(bus.getHistory(10)).toHaveLength(3);
+  });
 });

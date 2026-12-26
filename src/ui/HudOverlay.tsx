@@ -8,6 +8,7 @@ import {
   SlidersHorizontal,
   Sun,
   Sunset,
+  Trophy,
   Volume2,
   VolumeX,
   HelpCircle,
@@ -27,6 +28,20 @@ function formatTimer(sec: number): string {
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatStopwatch(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatOrdinal(pos: number): string {
+  if (pos === 1) return '1ST';
+  if (pos === 2) return '2ND';
+  if (pos === 3) return '3RD';
+  return `${pos}TH`;
 }
 
 export function HudOverlay() {
@@ -56,6 +71,8 @@ export function HudOverlay() {
   const studioOpen = useGameStore((s) => s.studioOpen);
   const wanted = useGameStore((s) => s.wanted);
   const mission = useGameStore((s) => s.mission);
+  const race = useGameStore((s) => s.race);
+  const achievementToast = useGameStore((s) => s.achievementToast);
   const progress = useGameStore((s) => s.progress);
   const radio = useGameStore((s) => s.radio);
   const photoMode = useGameStore((s) => s.photoMode);
@@ -238,7 +255,9 @@ export function HudOverlay() {
       </div>
 
       {/* Active Mission Objective Banner (Top-Center) */}
-      {mission.status === 'active' && (
+      {mission.status === 'active' &&
+        race.status !== 'countdown' &&
+        race.status !== 'racing' && (
         <div
           data-testid="mission-banner"
           className="fixed top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto hud-glass rounded-2xl px-4 py-2 border border-amber-400/50 shadow-2xl flex items-center gap-3.5 max-w-[90vw]"
@@ -282,6 +301,159 @@ export function HudOverlay() {
         </div>
       )}
 
+      {/* Active Race Banner (Top-Center, shares clean top-16 slot) */}
+      {(race.status === 'countdown' || race.status === 'racing') && (
+        <div
+          data-testid="race-banner"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto hud-glass rounded-2xl px-4 py-2 border border-fuchsia-400/55 shadow-2xl flex items-center gap-3 max-w-[90vw]"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black tracking-[0.18em] uppercase text-fuchsia-300 truncate">
+                {race.activeTitle ?? 'STREET RACE'}
+              </span>
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40 tabular-nums shrink-0">
+                POS {race.position}/{Math.max(1, race.totalRacers)}
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-500/25 text-teal-200 border border-teal-400/35 tabular-nums shrink-0">
+                LAP {race.lap}/{Math.max(1, race.totalLaps)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-white/85 mt-0.5">
+              <span className="uppercase text-[10px] font-bold tracking-wider text-white/60">
+                {race.mode === 'boat' ? 'Regatta' : 'Circuit'}
+              </span>
+              <span className="text-white/35">•</span>
+              <span className="font-mono text-sky-300 font-bold tabular-nums shrink-0">
+                {Math.round(race.distanceToGate)}m
+              </span>
+              {race.totalGates > 0 && (
+                <>
+                  <span className="text-white/35">•</span>
+                  <span className="font-mono text-[10px] text-white/70 tabular-nums shrink-0">
+                    Gate {Math.min(race.gateIndex + 1, race.totalGates)}/{race.totalGates}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="w-px h-7 bg-white/15 shrink-0" />
+
+          <div className="font-mono text-base font-black tabular-nums text-white shrink-0">
+            {formatStopwatch(race.elapsedSec)}
+          </div>
+
+          <button
+            type="button"
+            data-testid="race-quit-btn"
+            onClick={() => dispatch({ type: 'ABANDON_RACE' })}
+            className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-[10px] font-bold text-rose-200 uppercase tracking-wider cursor-pointer shrink-0 transition"
+          >
+            Quit
+          </button>
+        </div>
+      )}
+
+      {/* Big Center Race Countdown Overlay */}
+      {race.status === 'countdown' && (
+        <div
+          data-testid="race-countdown"
+          className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center"
+        >
+          {race.countdownSec > 0.2 ? (
+            <div
+              className="text-8xl sm:text-9xl font-black tabular-nums text-amber-300 tracking-tight select-none animate-pulse"
+              style={{
+                textShadow:
+                  '0 0 28px rgba(251,191,36,0.9), 0 0 64px rgba(245,158,11,0.65), 0 6px 24px rgba(0,0,0,0.75)',
+              }}
+            >
+              {Math.min(3, Math.ceil(race.countdownSec))}
+            </div>
+          ) : (
+            <div
+              className="text-7xl sm:text-8xl font-black uppercase tracking-[0.16em] text-emerald-300 select-none animate-bounce"
+              style={{
+                textShadow:
+                  '0 0 32px rgba(52,211,153,0.95), 0 0 68px rgba(251,191,36,0.55), 0 6px 24px rgba(0,0,0,0.75)',
+              }}
+            >
+              GO!
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Race Finish Podium Card */}
+      {race.status === 'finished' && race.resultBannerTimer > 0 && (
+        <div
+          data-testid="race-result-banner"
+          className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center"
+        >
+          <div
+            className={`hud-glass rounded-2xl px-8 py-5 border-2 shadow-2xl text-center ${
+              race.finishPosition === 1
+                ? 'border-amber-400/85 shadow-amber-900/50'
+                : race.finishPosition === 2
+                  ? 'border-slate-300/80 shadow-slate-900/50'
+                  : race.finishPosition === 3
+                    ? 'border-orange-400/80 shadow-orange-950/50'
+                    : 'border-white/35 shadow-slate-950/60'
+            }`}
+          >
+            <div
+              className={`text-2xl sm:text-4xl font-black tracking-[0.18em] uppercase hud-text-shadow ${
+                race.finishPosition === 1
+                  ? 'text-amber-300'
+                  : race.finishPosition === 2
+                    ? 'text-slate-100'
+                    : race.finishPosition === 3
+                      ? 'text-orange-300'
+                      : 'text-white/85'
+              }`}
+            >
+              {formatOrdinal(race.finishPosition ?? race.position)} PLACE
+            </div>
+            {race.lastPrizePhp > 0 && (
+              <div className="text-lg font-black text-emerald-300 tabular-nums mt-1 drop-shadow-[0_0_10px_rgba(52,211,153,0.55)]">
+                +₱{race.lastPrizePhp.toLocaleString()}
+              </div>
+            )}
+            <div className="flex items-center justify-center gap-2 text-xs font-semibold tracking-widest uppercase text-white/75 mt-1.5">
+              <span>{race.activeTitle ?? 'Race Complete'}</span>
+              <span className="text-white/35">•</span>
+              <span className="font-mono text-sky-300 tabular-nums">
+                {formatStopwatch(race.elapsedSec)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Golden Trophy Toast (top-left below Cash pill; clears Race/Mission banner & Wanted bar) */}
+      {achievementToast && (
+        <div
+          data-testid="achievement-toast"
+          className="fixed top-[104px] left-5 z-20 pointer-events-none hud-glass rounded-xl px-3 py-2 border border-amber-400/65 shadow-2xl shadow-amber-950/40 flex items-center gap-2.5 max-w-[260px]"
+        >
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400 to-yellow-600 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.5)]">
+            <Trophy className="w-4 h-4 text-slate-950" />
+          </div>
+          <div className="min-w-0 leading-tight">
+            <div className="text-[9px] font-black tracking-[0.16em] uppercase text-amber-300">
+              Trophy Unlocked
+            </div>
+            <div className="text-[11px] font-bold text-white truncate">
+              {achievementToast.title}
+            </div>
+            <div className="text-[10px] font-mono font-bold text-emerald-300 tabular-nums">
+              +₱{achievementToast.rewardPhp.toLocaleString()}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mission Result Flash Banner (Center) */}
       {mission.resultBannerTimer > 0 &&
         (mission.status === 'completed' || mission.status === 'failed') && (
@@ -318,7 +490,11 @@ export function HudOverlay() {
       {toastMessage && (
         <div
           className={`fixed left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full hud-glass border border-amber-300/40 text-xs font-bold tracking-wide text-amber-200 shadow-2xl ${
-            mission.status === 'active' ? 'top-[128px]' : 'top-20'
+            mission.status === 'active' ||
+            race.status === 'countdown' ||
+            race.status === 'racing'
+              ? 'top-[128px]'
+              : 'top-20'
           }`}
         >
           {toastMessage}

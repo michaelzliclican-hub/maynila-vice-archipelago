@@ -154,4 +154,20 @@ describe('RadioSystem headless lifecycle (no AudioContext)', () => {
     expect(() => engine.playShutter()).not.toThrow();
     expect(() => engine.dispose()).not.toThrow();
   });
+
+  it('exposes Phase 7 race/achievement SFX methods and safely no-ops without AudioContext', () => {
+    const engine = new AudioEngine();
+    expect(typeof engine.playRaceCountdown).toBe('function');
+    expect(typeof engine.playLapChime).toBe('function');
+    expect(typeof engine.playAchievement).toBe('function');
+    expect(typeof engine.playPodiumFinish).toBe('function');
+
+    expect(() => engine.playRaceCountdown(false)).not.toThrow();
+    expect(() => engine.playRaceCountdown(true)).not.toThrow();
+    expect(() => engine.playLapChime()).not.toThrow();
+    expect(() => engine.playAchievement()).not.toThrow();
+    expect(() => engine.playPodiumFinish(true)).not.toThrow();
+    expect(() => engine.playPodiumFinish(false)).not.toThrow();
+    expect(() => engine.dispose()).not.toThrow();
+  });
 });

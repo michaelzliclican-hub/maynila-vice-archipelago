@@ -362,7 +362,9 @@ export type MinimapBlip = {
     | 'mission_start'
     | 'boat'
     | 'repair'
-    | 'buoy';
+    | 'buoy'
+    | 'racer'
+    | 'race_gate';
   vehicleType?: VehicleType;
   color?: string;
   label?: string;
@@ -402,6 +404,58 @@ export interface ProgressState {
   bestTimesSec: Record<string, number>;
   totalDistanceKm: number;
   totalMissionsCompleted: number;
+}
+
+export type RaceStatus = 'idle' | 'countdown' | 'racing' | 'finished';
+
+export type RaceMode = 'car' | 'boat';
+
+export interface RaceSummary {
+  id: string;
+  title: string;
+  mode: RaceMode;
+  laps: number;
+  prize1stPhp: number;
+  prize2ndPhp: number;
+  prize3rdPhp: number;
+  bestTimeSec: number | null;
+  wins: number;
+}
+
+export interface RaceState {
+  status: RaceStatus;
+  activeRaceId: string | null;
+  activeTitle: string | null;
+  mode: RaceMode;
+  countdownSec: number;
+  lastCountdownBeep: number;
+  lap: number;
+  totalLaps: number;
+  gateIndex: number;
+  totalGates: number;
+  position: number;
+  totalRacers: number;
+  elapsedSec: number;
+  distanceToGate: number;
+  finishPosition: number | null;
+  lastPrizePhp: number;
+  resultBannerTimer: number;
+}
+
+export interface AchievementSummary {
+  id: string;
+  title: string;
+  description: string;
+  rewardPhp: number;
+  unlocked: boolean;
+  icon: string;
+}
+
+export interface AchievementToast {
+  id: string;
+  title: string;
+  rewardPhp: number;
+  timerSec: number;
 }
 
 export type RadioStationId =
@@ -610,6 +664,16 @@ export type EngineCommand =
   | {
       type: 'RESET_VEHICLE_CUSTOM';
       vehicleType: VehicleType;
+    }
+  | {
+      type: 'START_RACE';
+      raceId: string;
+    }
+  | {
+      type: 'ABANDON_RACE';
+    }
+  | {
+      type: 'RESET_ACHIEVEMENTS';
     };
 
 export interface CommandRecord {
