@@ -42,10 +42,11 @@ Repository: [github.com/michaelzliclican-hub/maynila-vice-archipelago](https://g
 - **Lean Surface FX** — pooled skidmarks, drift smoke puffs, and wet-weather tire spray.
 
 ### Living City, Missions & Progression
-- **Traffic & Crosswalk Life** — yielding traffic obeying a 16-second signal cycle and 36 sidewalk NPCs with district regulars, crosswalk waiting, and pop-open Monsoon umbrellas.
+- **Concept-Grade Hero Protagonist** — sculpted rig with 17 swept-back hair locks, a 46-link gold chain, 5-finger hands, a 1024px palm and Philippine geometric camp-collar shirt, fitted crossbody sling strap, wristwatch/bracelet, cream/coral sneakers, and toggleable sunglasses.
+- **Traffic & Crosswalk Life** — yielding traffic obeying a 16-second signal cycle and 36 contoured street pedestrians (55 shared geometries) with district regulars, crosswalk waiting, 3 hair styles, domed Monsoon umbrellas, dark-slate app-UI smartphones, backpacks, canvas totes, crossbody slings, watches, and hats.
 - **Coastal & Street Atmosphere** — swaying festival banderitas, street-food cart steam wisps (12 pooled wisps), 10 soaring seagulls in two V-formations, 2 distant horizon ships (coastal Ro-Ro ferry & container cargo ship), and destructible roadside props.
 - **1–5 Star Police Pursuits** — escalating PNP wanted heat with pursuing units, roadblocks, and helicopter pressure.
-- **6 Handcrafted Missions** — *Jeepney Pasada*, *Skyway Express*, *North Harbor Hot Cargo*, *TODA Street Rush*, *Baywalk Coastal Sprint*, and *Evade the Precinct* with checkpoints, timers, and best-time tracking.
+- **6 Handcrafted Missions** — *Jeepney Pasada*, *Skyway Express*, *North Harbor Hot Cargo*, *TODA Street Rush*, *Baywalk Coastal Sprint*, and *Evade the Precinct* with checkpoints, timers, and best-time tracking; abandoning pursuit missions clears injected wanted stars automatically.
 - **Stunts, Economy & Baywalk Garage** — live Drift, Big Air, Speed, and Slalom Buoy combos awarding `₱` Pesos to spend on paints, finishes (`gloss`, `metallic`, `matte`), underglow, repairs, and 3-tier tuning (`Engine Power`, `Grip & Brakes`, `Drift Boost`).
 
 ### Audio, Photo Mode & AI World Director
@@ -128,9 +129,9 @@ src/
 │   ├── GarageSystem.ts           # Paints, finishes, underglow & 3-tier tuning costs/multipliers
 │   ├── MissionDefinitions.ts     # 6 handcrafted Metro Manila mission specs
 │   ├── MissionSystem.ts          # Active mission timers, checkpoints & progression
-│   ├── PedestrianSystem.ts       # 36 sidewalk NPCs w/ crosswalk waiting & Monsoon umbrellas
+│   ├── PedestrianSystem.ts       # 36 contoured NPCs w/ phones, bags, hats & domed umbrellas
 │   ├── PlayerController.ts       # Third-person locomotion, vehicle/boat entry & studio cam
-│   ├── ProtagonistFactory.ts     # Sculpted protagonist rig & sunglasses toggle
+│   ├── ProtagonistFactory.ts     # Concept-grade hero rig, accessories & sunglasses toggle
 │   ├── StuntComboSystem.ts       # Drift, Big Air, Speed & Slalom Buoy combo scoring
 │   ├── SurfaceFxSystem.ts        # Pooled skidmarks, drift smoke & tire spray
 │   ├── TrafficSystem.ts          # Signal-yielding autonomous street traffic
