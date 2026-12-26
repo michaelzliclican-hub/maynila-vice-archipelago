@@ -98,6 +98,7 @@ import {
 import { StuntComboSystem } from '@/gameplay/StuntComboSystem';
 import { CollectibleSystem } from '@/gameplay/CollectibleSystem';
 import { CelebrationFxSystem } from '@/gameplay/CelebrationFxSystem';
+import { SpeedCameraSystem } from '@/gameplay/SpeedCameraSystem';
 import { commandBus, useGameStore } from '@/state/gameStore';
 
 const FIXED_DT = 1 / 60;
@@ -155,6 +156,7 @@ export class MaynilaEngine {
   private stunts!: StuntComboSystem;
   private collectibles!: CollectibleSystem;
   private celebrationFx!: CelebrationFxSystem;
+  private speedTraps!: SpeedCameraSystem;
   private garage: GarageState = loadGarageState();
   private input!: InputManager;
   private audio = new AudioEngine();
@@ -334,6 +336,7 @@ export class MaynilaEngine {
     this.stunts = new StuntComboSystem(this.scene);
     this.collectibles = new CollectibleSystem(this.scene);
     this.celebrationFx = new CelebrationFxSystem(this.scene);
+    this.speedTraps = new SpeedCameraSystem(this.scene);
     this.applyEntityGraphicsSettings();
 
     this.input = new InputManager(this.canvas, {
@@ -1488,6 +1491,12 @@ export class MaynilaEngine {
         this.syncUIState();
         return;
       }
+      case 'RESET_SPEED_TRAPS': {
+        this.speedTraps.reset();
+        store.showToast('Speed traps reset');
+        this.syncUIState();
+        return;
+      }
       case 'LAUNCH_FIREWORKS': {
         this.audio.unlock();
         this.celebrationFx.launchPierShow();
@@ -2294,6 +2303,27 @@ export class MaynilaEngine {
                   : `Relic: ${colRes.pickedUp.title} (+₱${colRes.cashAwardedPhp.toLocaleString()})`,
               );
           }
+
+          const trapRes = this.speedTraps.update(
+            FIXED_DT,
+            this.player.position,
+            this.player.activeVehicle?.getSpeedKmh() ?? 0,
+            Boolean(this.player.activeVehicle),
+          );
+          if (trapRes.triggered) {
+            this.audio.playSpeedTrapFlash(trapRes.stars);
+            if (trapRes.bonusPhp > 0) {
+              this.missions.addCash(trapRes.bonusPhp);
+            }
+            if (trapRes.stars === 3) {
+              this.celebrationFx.burstConfetti(this.player.position, 48);
+            }
+            useGameStore
+              .getState()
+              .showToast(
+                `${trapRes.label}: ${Math.round(trapRes.speedKmh)} km/h${trapRes.bonusPhp > 0 ? ` (+₱${trapRes.bonusPhp.toLocaleString()})` : ''}`,
+              );
+          }
         }
       } else {
         this.player.update(FIXED_DT, this.input, this.camera, this.vehicles, this.gameMode, true);
@@ -2466,6 +2496,7 @@ export class MaynilaEngine {
       missionBlips: [
         ...this.missions.getBlips(),
         ...this.collectibles.getMinimapBlips().map((b) => ({ ...b, yaw: 0 })),
+        ...this.speedTraps.getMinimapBlips(),
       ],
       boatBlips: this.boats.getBlips(),
       repairBayBlips: this.ambientProps.getRepairBayBlips(),
@@ -2473,6 +2504,8 @@ export class MaynilaEngine {
       raceBlips: this.races.getBlips(),
       collectibles: this.collectibles.getState(),
       collectibleList: this.collectibles.getSummaries(),
+      speedTraps: this.speedTraps.getState(),
+      speedTrapList: this.speedTraps.getSummaries(),
       garage: this.garage,
       stuntCombo: this.stunts.getComboState(),
       stuntStats: this.stunts.getStats(),
@@ -2580,6 +2613,7 @@ export class MaynilaEngine {
     this.coastalLife?.dispose();
     this.stunts?.dispose();
     this.collectibles?.dispose();
+    this.speedTraps?.dispose();
     this.celebrationFx?.dispose();
     this.surfaceFx?.dispose();
     this.boats?.dispose();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
   Aperture,
+  Camera,
   Car,
   CheckCircle2,
   ChevronDown,
@@ -46,6 +47,7 @@ import {
   TUNING_UPGRADE_COSTS,
   UNDERGLOW_OPTIONS,
 } from '@/gameplay/GarageSystem';
+import { importPlayerSave, serializePlayerSave } from '@/gameplay/PlayerSaveSystem';
 import {
   GRAPHICS_PRESETS,
   TELEPORT_PRESETS,
@@ -191,6 +193,8 @@ export function WorldStudioDrawer() {
   const achievements = useGameStore((s) => s.achievements);
   const collectibles = useGameStore((s) => s.collectibles);
   const collectibleList = useGameStore((s) => s.collectibleList);
+  const speedTraps = useGameStore((s) => s.speedTraps);
+  const speedTrapList = useGameStore((s) => s.speedTrapList);
   const progress = useGameStore((s) => s.progress);
   const radio = useGameStore((s) => s.radio);
   const activeVehicleType = useGameStore((s) => s.activeVehicleType);
@@ -204,6 +208,13 @@ export function WorldStudioDrawer() {
   const [tab, setTab] = useState<'world' | 'graphics' | 'garage' | 'spawn' | 'missions' | 'io' | 'ai'>('world');
   const [missionsSubtab, setMissionsSubtab] = useState<'missions' | 'races' | 'trophies'>('missions');
   const [relicsExpanded, setRelicsExpanded] = useState(false);
+  const [speedTrapsExpanded, setSpeedTrapsExpanded] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+    needsReload?: boolean;
+  } | null>(null);
+  const saveFileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedGarageVehicle, setSelectedGarageVehicle] = useState<VehicleType>(
     activeVehicleType ?? 'sportscar',
   );
@@ -294,6 +305,56 @@ export function WorldStudioDrawer() {
       dispatch({ type: 'IMPORT_SNAPSHOT', snapshot: snap });
     } catch (err) {
       showToast((err as Error).message);
+    }
+  };
+
+  const handleExportPlayerSave = () => {
+    try {
+      const json = serializePlayerSave();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `maynila-progress-${Date.now()}.maynila-save.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setSaveStatus({
+        tone: 'ok',
+        text: 'Exported .maynila-save.json player save.',
+      });
+      showToast('Exported player progress save');
+    } catch (err) {
+      const msg = (err as Error).message || 'Could not export player save.';
+      setSaveStatus({ tone: 'err', text: msg });
+      showToast(msg);
+    }
+  };
+
+  const handleImportPlayerSaveFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      const result = importPlayerSave(raw);
+      if (!result.ok) {
+        const msg = result.error ?? 'Invalid save file.';
+        setSaveStatus({ tone: 'err', text: msg });
+        showToast(msg);
+        return;
+      }
+      const count = result.restoredKeys.length;
+      const skipped = result.skippedKeys.length;
+      setSaveStatus({
+        tone: 'ok',
+        text: `Restored ${count} ${count === 1 ? 'key' : 'keys'}${skipped > 0 ? ` (${skipped} skipped)` : ''}. Reload to apply.`,
+        needsReload: true,
+      });
+      showToast('Save imported — reload to apply');
+    } catch (err) {
+      const msg = (err as Error).message || 'Failed to read save file.';
+      setSaveStatus({ tone: 'err', text: msg });
+      showToast(msg);
     }
   };
 
@@ -1715,6 +1776,91 @@ export function WorldStudioDrawer() {
                     );
                   })
                 )}
+
+                {/* Collapsible Speed Traps Summary Card */}
+                <div
+                  data-testid="speed-traps-card"
+                  className="rounded-xl border border-rose-400/30 bg-slate-950/60 overflow-hidden mt-3"
+                >
+                  <div className="p-2.5 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSpeedTrapsExpanded((v) => !v)}
+                      aria-expanded={speedTrapsExpanded}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-rose-500/25 to-amber-500/25 border border-rose-300/45 flex items-center justify-center shrink-0">
+                        <Camera className="w-3.5 h-3.5 text-amber-200" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-black text-rose-200 tabular-nums leading-tight truncate">
+                            Speed Traps ({speedTraps.earnedStars}/{speedTraps.totalStars} ★)
+                          </span>
+                          {speedTrapsExpanded ? (
+                            <ChevronUp className="w-3 h-3 text-white/50 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3 text-white/50 shrink-0" />
+                          )}
+                        </div>
+                        <div className="text-[9px] font-mono text-white/55 tabular-nums leading-tight mt-0.5 truncate">
+                          {speedTraps.trapsCleared}/6 cleared · Peak{' '}
+                          <span className="text-amber-300">
+                            {Math.round(speedTraps.bestOverallKmh)} km/h
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="reset-speed-traps-btn"
+                      onClick={() => dispatch({ type: 'RESET_SPEED_TRAPS' })}
+                      className="text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer shrink-0"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  {speedTrapsExpanded && (
+                    <div className="border-t border-white/10 max-h-48 overflow-y-auto px-2.5 py-2 space-y-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
+                      {speedTrapList.length === 0 ? (
+                        <div className="text-[10px] text-white/50 text-center py-1">
+                          Speed traps are initializing…
+                        </div>
+                      ) : (
+                        speedTrapList.map((trap) => (
+                          <div
+                            key={trap.id}
+                            className="flex items-center justify-between gap-2 py-1 px-1.5 rounded-lg bg-white/5 border border-white/8 text-[10px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-white/90 truncate leading-tight">
+                                {trap.label}
+                              </div>
+                              <div className="text-[8.5px] text-white/45 uppercase truncate leading-tight mt-0.5">
+                                {trap.districtLabel} · {trap.tier1Kmh}/{trap.tier2Kmh}/{trap.tier3Kmh} km/h
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="text-[10px] leading-none tracking-tight">
+                                {[1, 2, 3].map((n) => (
+                                  <span
+                                    key={n}
+                                    className={n <= trap.stars ? 'text-amber-300' : 'text-white/20'}
+                                  >
+                                    ★
+                                  </span>
+                                ))}
+                              </div>
+                              <div className="font-mono text-[9px] text-sky-300 tabular-nums leading-tight mt-0.5">
+                                {trap.bestKmh > 0 ? `${Math.round(trap.bestKmh)} km/h` : '—'}
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1956,6 +2102,61 @@ export function WorldStudioDrawer() {
               >
                 <Upload className="w-3.5 h-3.5" /> Load Pasted JSON
               </button>
+            </div>
+
+            {/* Player Progress Save (.maynila-save.json) */}
+            <div className="space-y-2 pt-3 border-t border-white/10">
+              <div className="text-[10px] font-black tracking-widest uppercase text-amber-300">
+                Player Progress Save (.maynila-save.json)
+              </div>
+              <p className="text-[10px] text-white/55 leading-snug">
+                Bundles cash, missions, garage, stunts, races, ghosts, trophies, relics, speed traps, and graphics settings.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="export-save-btn"
+                  onClick={handleExportPlayerSave}
+                  className="py-2 px-2.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" /> Export Save
+                </button>
+                <button
+                  type="button"
+                  data-testid="import-save-btn"
+                  onClick={() => saveFileInputRef.current?.click()}
+                  className="py-2 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <Upload className="w-3.5 h-3.5 shrink-0" /> Import Save
+                </button>
+              </div>
+              <input
+                ref={saveFileInputRef}
+                type="file"
+                accept=".json,.maynila-save.json,application/json"
+                onChange={(e) => void handleImportPlayerSaveFile(e)}
+                className="hidden"
+              />
+              {saveStatus && (
+                <div
+                  className={`p-2 rounded-lg border text-[10px] leading-snug space-y-1.5 ${
+                    saveStatus.tone === 'ok'
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                      : 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                  }`}
+                >
+                  <div>{saveStatus.text}</div>
+                  {saveStatus.needsReload && (
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="w-full py-1.5 rounded-md bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-[10px] uppercase tracking-wider cursor-pointer transition"
+                    >
+                      Reload to Apply
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -362,6 +362,31 @@ export interface CollectibleState {
   jackpotPhp: number;
 }
 
+export interface SpeedTrapSummary {
+  id: string;
+  label: string;
+  districtLabel: string;
+  bestKmh: number;
+  stars: 0 | 1 | 2 | 3;
+  tier1Kmh: number;
+  tier2Kmh: number;
+  tier3Kmh: number;
+}
+
+export interface SpeedTrapState {
+  earnedStars: number;
+  totalStars: number;
+  bestOverallKmh: number;
+  trapsCleared: number;
+  flashTimer: number;
+  bannerTimer: number;
+  lastTrapLabel: string | null;
+  lastSpeedKmh: number;
+  lastStars: 0 | 1 | 2 | 3;
+  lastBonusPhp: number;
+  lastIsNewBest: boolean;
+}
+
 export type MinimapBlip = {
   id: string;
   x: number;
@@ -380,7 +405,8 @@ export type MinimapBlip = {
     | 'repair'
     | 'buoy'
     | 'racer'
-    | 'race_gate';
+    | 'race_gate'
+    | 'speed_trap';
   vehicleType?: VehicleType;
   color?: string;
   label?: string;
@@ -702,6 +728,9 @@ export type EngineCommand =
     }
   | {
       type: 'LAUNCH_FIREWORKS';
+    }
+  | {
+      type: 'RESET_SPEED_TRAPS';
     };
 
 export interface CommandRecord {

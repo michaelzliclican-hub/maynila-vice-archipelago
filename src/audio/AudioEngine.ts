@@ -631,6 +631,77 @@ export class AudioEngine {
     thump.stop(now + 0.28);
   }
 
+  playSpeedTrapFlash(stars: 0 | 1 | 2 | 3 = 1): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Crisp DSLR-like mechanical shutter click (~18ms high-pass noise burst)
+    const clickDur = 0.018;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * clickDur));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
+    }
+
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = buf;
+    const hpFilter = this.ctx.createBiquadFilter();
+    hpFilter.type = 'highpass';
+    hpFilter.frequency.setValueAtTime(2800, now);
+    const clickGain = this.ctx.createGain();
+    clickGain.gain.setValueAtTime(0.13, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + clickDur);
+    noiseSrc.connect(hpFilter);
+    hpFilter.connect(clickGain);
+    clickGain.connect(this.masterGain);
+    noiseSrc.start(now);
+    noiseSrc.stop(now + clickDur + 0.004);
+
+    // Bright radar confirmation chime rising with star tier (peaks <= 0.14)
+    const chimeStart = now + 0.03;
+    const noteTable: Record<
+      0 | 1 | 2 | 3,
+      Array<{ freq: number; delay: number; dur: number; type: OscillatorType; peak: number }>
+    > = {
+      0: [
+        { freq: 740.0, delay: 0.0, dur: 0.13, type: 'sine', peak: 0.075 }, // F#5 subtle beep
+      ],
+      1: [
+        { freq: 659.25, delay: 0.0, dur: 0.2, type: 'triangle', peak: 0.11 }, // E5
+        { freq: 987.77, delay: 0.065, dur: 0.28, type: 'sine', peak: 0.115 }, // B5
+      ],
+      2: [
+        { freq: 659.25, delay: 0.0, dur: 0.2, type: 'triangle', peak: 0.11 }, // E5
+        { freq: 880.0, delay: 0.055, dur: 0.24, type: 'triangle', peak: 0.12 }, // A5
+        { freq: 1174.66, delay: 0.11, dur: 0.36, type: 'sine', peak: 0.125 }, // D6
+      ],
+      3: [
+        { freq: 587.33, delay: 0.0, dur: 0.56, type: 'triangle', peak: 0.095 }, // D5
+        { freq: 739.99, delay: 0.045, dur: 0.54, type: 'triangle', peak: 0.105 }, // F#5
+        { freq: 880.0, delay: 0.09, dur: 0.52, type: 'triangle', peak: 0.115 }, // A5
+        { freq: 1174.66, delay: 0.135, dur: 0.62, type: 'sine', peak: 0.135 }, // D6
+      ],
+    };
+
+    const notes = noteTable[stars] ?? noteTable[1];
+    notes.forEach(({ freq, delay, dur, type, peak }) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = chimeStart + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    });
+  }
+
   dispose(): void {
     this.radio.dispose();
     try {

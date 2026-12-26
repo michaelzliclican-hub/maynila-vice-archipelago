@@ -80,6 +80,7 @@ export function HudOverlay() {
   const race = useGameStore((s) => s.race);
   const achievementToast = useGameStore((s) => s.achievementToast);
   const collectibles = useGameStore((s) => s.collectibles);
+  const speedTraps = useGameStore((s) => s.speedTraps);
   const progress = useGameStore((s) => s.progress);
   const radio = useGameStore((s) => s.radio);
   const photoMode = useGameStore((s) => s.photoMode);
@@ -99,8 +100,78 @@ export function HudOverlay() {
           ? Moon
           : Sun;
 
+  const speedTrapFlashAlpha =
+    speedTraps.flashTimer > 0
+      ? Math.max(0, Math.min(1, speedTraps.flashTimer / 0.35))
+      : 0;
+  const hasTopCenterBanner =
+    mission.status === 'active' ||
+    race.status === 'countdown' ||
+    race.status === 'racing';
+
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-5">
+      {/* Subtle Speed Trap Camera Flash Vignette */}
+      {speedTrapFlashAlpha > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-40"
+          style={{
+            background: `radial-gradient(circle at center, rgba(255,251,235,${(speedTrapFlashAlpha * 0.08).toFixed(3)}) 0%, rgba(254,243,199,${(speedTrapFlashAlpha * 0.16).toFixed(3)}) 62%, rgba(251,146,60,${(speedTrapFlashAlpha * 0.28).toFixed(3)}) 100%)`,
+          }}
+        />
+      )}
+
+      {/* Speed Trap Flash Banner */}
+      {speedTraps.bannerTimer > 0 && speedTraps.lastTrapLabel && (
+        <div
+          data-testid="speed-trap-banner"
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 hud-glass rounded-2xl px-4 py-2 border border-rose-400/55 shadow-2xl shadow-amber-950/50 flex items-center gap-3 max-w-[92vw] ${
+            hasTopCenterBanner ? 'top-[136px]' : 'top-20'
+          }`}
+        >
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-rose-500/30 to-amber-500/30 border border-amber-300/50 flex items-center justify-center shrink-0">
+            <Camera className="w-3.5 h-3.5 text-amber-200" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-black tracking-[0.16em] uppercase text-rose-300 truncate">
+                {speedTraps.lastTrapLabel}
+              </span>
+              {speedTraps.lastIsNewBest && (
+                <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/25 border border-amber-300/60 text-amber-200 shrink-0 leading-none">
+                  NEW PB
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 mt-0.5 leading-none">
+              <span className="font-mono text-sm font-black text-white tabular-nums">
+                {Math.round(speedTraps.lastSpeedKmh)} KM/H
+              </span>
+              <span className="text-xs leading-none tracking-tight">
+                {[1, 2, 3].map((n) => (
+                  <span
+                    key={n}
+                    className={
+                      n <= speedTraps.lastStars
+                        ? 'text-amber-300 drop-shadow-[0_0_6px_rgba(251,191,36,0.8)]'
+                        : 'text-white/20'
+                    }
+                  >
+                    ★
+                  </span>
+                ))}
+              </span>
+              {speedTraps.lastBonusPhp > 0 && (
+                <span className="font-mono text-[11px] font-black text-emerald-300 tabular-nums">
+                  +₱{speedTraps.lastBonusPhp.toLocaleString()}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Row */}
       <div className="flex items-start justify-between gap-4">
         {/* Title & District Badge */}

@@ -285,4 +285,155 @@ describe('RadioSystem headless lifecycle (no AudioContext)', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('exposes playSpeedTrapFlash and safely no-ops when unavailable, locked, or muted', () => {
+    const engine = new AudioEngine();
+    expect(typeof engine.playSpeedTrapFlash).toBe('function');
+
+    expect(() => engine.unlock()).not.toThrow();
+    expect(() => engine.playSpeedTrapFlash()).not.toThrow();
+    expect(() => engine.playSpeedTrapFlash(0)).not.toThrow();
+    expect(() => engine.playSpeedTrapFlash(1)).not.toThrow();
+    expect(() => engine.playSpeedTrapFlash(2)).not.toThrow();
+    expect(() => engine.playSpeedTrapFlash(3)).not.toThrow();
+
+    expect(() => engine.setMuted(true)).not.toThrow();
+    expect(() => engine.playSpeedTrapFlash(3)).not.toThrow();
+    expect(() => engine.dispose()).not.toThrow();
+  });
+
+  it('scales playSpeedTrapFlash shutter and chime nodes cleanly with star tier and caps peaks <= 0.14', () => {
+    let oscCount = 0;
+    let bufSrcCount = 0;
+    const bufferLengths: number[] = [];
+    const filterTypes: string[] = [];
+    const scheduledPeaks: number[] = [];
+
+    const makeGainParam = (initial = 0) => ({
+      value: initial,
+      setValueAtTime: vi.fn((v: number) => {
+        scheduledPeaks.push(v);
+      }),
+      linearRampToValueAtTime: vi.fn((v: number) => {
+        scheduledPeaks.push(v);
+      }),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+    });
+
+    const makeFreqParam = (initial = 0) => ({
+      value: initial,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+    });
+
+    class FakeAudioContext {
+      state = 'running';
+      currentTime = 0;
+      sampleRate = 44100;
+      destination = {};
+      createGain() {
+        return { gain: makeGainParam(0), connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createOscillator() {
+        oscCount++;
+        return {
+          type: 'sine' as OscillatorType,
+          frequency: makeFreqParam(440),
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      createBiquadFilter() {
+        const filter = {
+          type: 'lowpass' as BiquadFilterType,
+          frequency: makeFreqParam(1000),
+          Q: makeFreqParam(1),
+          connect: vi.fn(),
+        };
+        filterTypes.push(filter.type);
+        const proxy = {
+          get type() {
+            return filter.type;
+          },
+          set type(val: BiquadFilterType) {
+            filter.type = val;
+            filterTypes[filterTypes.length - 1] = val;
+          },
+          frequency: filter.frequency,
+          Q: filter.Q,
+          connect: filter.connect,
+        };
+        return proxy;
+      }
+      createBuffer(_channels: number, length: number) {
+        bufferLengths.push(length);
+        const data = new Float32Array(length);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        bufSrcCount++;
+        return {
+          buffer: null as unknown,
+          loop: false,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      close = vi.fn();
+    }
+
+    vi.stubGlobal('window', { AudioContext: FakeAudioContext });
+    try {
+      const engine = new AudioEngine();
+      engine.unlock();
+
+      // Muted: must not schedule any nodes
+      const oscBeforeMute = oscCount;
+      const bufBeforeMute = bufSrcCount;
+      engine.setMuted(true);
+      expect(() => engine.playSpeedTrapFlash(0)).not.toThrow();
+      expect(() => engine.playSpeedTrapFlash(3)).not.toThrow();
+      expect(oscCount).toBe(oscBeforeMute);
+      expect(bufSrcCount).toBe(bufBeforeMute);
+
+      // Unmuted: measure each tier cleanly
+      engine.setMuted(false);
+      scheduledPeaks.length = 0;
+
+      const tierOscs: number[] = [];
+      for (const stars of [0, 1, 2, 3] as const) {
+        const oscBefore = oscCount;
+        const bufBefore = bufSrcCount;
+        const bufLenBefore = bufferLengths.length;
+        const filterBefore = filterTypes.length;
+
+        expect(() => engine.playSpeedTrapFlash(stars)).not.toThrow();
+
+        tierOscs.push(oscCount - oscBefore);
+        // Exactly one ~18ms high-pass noise burst shutter click per flash
+        expect(bufSrcCount - bufBefore).toBe(1);
+        expect(bufferLengths.slice(bufLenBefore)).toEqual([Math.floor(44100 * 0.018)]);
+        expect(filterTypes.slice(filterBefore)).toContain('highpass');
+      }
+
+      // Chime scales cleanly: 1, 2, 3, 4 oscillators (stars=3 > stars=0)
+      expect(tierOscs).toEqual([1, 2, 3, 4]);
+      expect(tierOscs[3]).toBeGreaterThan(tierOscs[0]);
+
+      // All gain peaks stay <= 0.14 so it never clips
+      expect(scheduledPeaks.length).toBeGreaterThan(0);
+      for (const peak of scheduledPeaks) {
+        expect(peak).toBeLessThanOrEqual(0.14);
+      }
+
+      expect(() => engine.dispose()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

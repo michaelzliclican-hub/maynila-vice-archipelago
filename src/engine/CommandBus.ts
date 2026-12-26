@@ -110,6 +110,8 @@ function formatSummary(cmd: EngineCommand): string {
       return 'Reset collectibles';
     case 'LAUNCH_FIREWORKS':
       return 'Launch pier fireworks';
+    case 'RESET_SPEED_TRAPS':
+      return 'Reset speed traps';
   }
 }
 

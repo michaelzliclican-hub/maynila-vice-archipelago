@@ -422,6 +422,30 @@ export const Minimap = memo(function Minimap() {
         ctx.closePath();
         ctx.fill();
         ctx.restore();
+      } else if (mb.kind === 'speed_trap') {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(-playerYaw);
+
+        // Soft rose-amber radar pulse halo
+        ctx.fillStyle = `rgba(251, 113, 133, ${(0.18 + pulse * 0.24).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2 + pulse * 2.0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp rose-amber radar square housing
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.strokeStyle = mb.color ?? '#fb7185';
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
+        ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+
+        // Tiny amber-white strobe pulse dot
+        ctx.fillStyle = pulse > 0.5 ? '#fef3c7' : '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.3 + pulse * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
 

@@ -26,6 +26,8 @@ import {
   type RaceSummary,
   type RadioState,
   type RendererBackend,
+  type SpeedTrapState,
+  type SpeedTrapSummary,
   type StuntComboState,
   type StuntStatsState,
   type Vec3,
@@ -114,6 +116,8 @@ export interface GameUIState {
   achievementToast: AchievementToast | null;
   collectibles: CollectibleState;
   collectibleList: CollectibleSummary[];
+  speedTraps: SpeedTrapState;
+  speedTrapList: SpeedTrapSummary[];
   progress: ProgressState;
   radio: RadioState;
   photoMode: PhotoModeState;
@@ -244,6 +248,20 @@ export const useGameStore = create<GameUIState>((set, get) => ({
     jackpotPhp: 25000,
   },
   collectibleList: [],
+  speedTraps: {
+    earnedStars: 0,
+    totalStars: 18,
+    bestOverallKmh: 0,
+    trapsCleared: 0,
+    flashTimer: 0,
+    bannerTimer: 0,
+    lastTrapLabel: null,
+    lastSpeedKmh: 0,
+    lastStars: 0,
+    lastBonusPhp: 0,
+    lastIsNewBest: false,
+  },
+  speedTrapList: [],
   progress: {
     cashPhp: 0,
     completedMissionIds: [],

@@ -221,4 +221,19 @@ describe('CommandBus & Snapshot Serialization', () => {
     expect(received).toEqual(['RESET_COLLECTIBLES', 'LAUNCH_FIREWORKS']);
     expect(bus.getHistory(10)).toHaveLength(2);
   });
+
+  it('dispatches Phase 9 RESET_SPEED_TRAPS command with summary', () => {
+    const bus = new CommandBus();
+    const received: string[] = [];
+
+    bus.setHandler((cmd) => {
+      received.push(cmd.type);
+      return undefined;
+    });
+
+    const resetRec = bus.dispatch({ type: 'RESET_SPEED_TRAPS' });
+    expect(resetRec.summary).toBe('Reset speed traps');
+    expect(received).toEqual(['RESET_SPEED_TRAPS']);
+    expect(bus.getHistory(10)).toHaveLength(1);
+  });
 });

@@ -58,9 +58,12 @@ Repository: [github.com/michaelzliclican-hub/maynila-vice-archipelago](https://g
 - **15 Heritage Relics & Celebration Fireworks**
   - **15 Golden Sampaguita / Heritage Relics** placed across Roxas Baywalk, Sunset Pier, Manila Bay, BGC CBD, Intramuros/Poblacion, Elevated Skyway (Y-gated), Pasig Bridge, North Harbor & Tropical Cove (`₱1,000` each + `₱25,000` jackpot at `15/15`, `localStorage` `maynila_collectibles_v1`, amber diamond minimap blips, HUD `✦ X/15` pill, and a collapsible checklist with reset in `F1` → `Missions` → `Trophies`).
   - **1-draw-call pooled `InstancedMesh` confetti & Manila Bay firework bursts** (`CelebrationFxSystem.ts`) triggered on podium finishes, mission completions, trophy unlocks, relic pickups/jackpot, and the **Launch Pier Fireworks** button in `F1` Studio `Atmos`.
+- **6 Highway Speed Traps & Unified Player Save (`.maynila-save.json`)**
+  - **6 pooled radar gantries** (Roxas Blvd, Ayala Ave, Central EDSA, Intramuros Ave, Y-gated Metro Skyway, Pasig Bridge) with 1–3★ tiers (`18` total stars), strobe flash, `₱750 / ₱1,500 / ₱2,500` cumulative bonuses + `₱300` PB reward, rose-amber radar minimap blips, and `localStorage` persistence (`maynila_speed_traps_v1`).
+  - **Unified `.maynila-save.json` Export / Import** inside `F1` Studio `I/O` bundling all 9 verified `localStorage` keys with strict allowlist, schema, and 2 MB validation (`PlayerSaveSystem.ts`).
 
 ### Audio, Photo Mode & AI World Director
-- **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio (including procedural race, trophy, relic & firework SFX in `AudioEngine.ts`: `playRaceCountdown`, `playLapChime`, `playPodiumFinish`, `playAchievement`, `playCollectiblePickup`, and `playFireworkBurst`) plus four zero-asset FM stations:
+- **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio (including procedural race, trophy, relic, firework & speed-trap SFX in `AudioEngine.ts`: `playRaceCountdown`, `playLapChime`, `playPodiumFinish`, `playAchievement`, `playCollectiblePickup`, `playFireworkBurst`, and `playSpeedTrapFlash`) plus four zero-asset FM stations:
   - `89.9` **Baywalk Lo-Fi** (*Golden Hour on Roxas*)
   - `94.7` **BGC Night Synth** (*Ayala Neon Drift*)
   - `101.3` **Poblacion Funk** (*Jeepney Disco*)
@@ -108,7 +111,7 @@ pnpm dev
 | --- | --- |
 | `pnpm dev` | Start Vite dev server with HMR |
 | `pnpm exec tsc --noEmit` | Run strict TypeScript typecheck (also aliased as `pnpm typecheck`) |
-| `pnpm test -- --run` | Run Vitest unit test suite (19 test files, 145 tests) once |
+| `pnpm test -- --run` | Run Vitest unit test suite (21 test files, 166 tests) once |
 | `pnpm run build` | Build production bundle with vendor chunk splitting (`dist/`) |
 | `pnpm preview` | Preview the production build locally |
 
@@ -144,8 +147,10 @@ src/
 │   ├── MissionSystem.ts          # Active mission timers, checkpoints & progression
 │   ├── PedestrianSystem.ts       # 36 contoured NPCs w/ phones, bags, hats & domed umbrellas
 │   ├── PlayerController.ts       # Third-person locomotion, vehicle/boat entry & studio cam
+│   ├── PlayerSaveSystem.ts       # Unified .maynila-save.json export/import w/ strict validation
 │   ├── ProtagonistFactory.ts     # Concept-grade hero rig, accessories & sunglasses toggle
 │   ├── RaceSystem.ts             # 3 AI racing circuits, pooled gates/rivals, ghosts & splits
+│   ├── SpeedCameraSystem.ts      # 6 pooled highway speed traps, 1–3★ tiers & PB/bonus tracking
 │   ├── StuntComboSystem.ts       # Drift, Big Air, Speed & Slalom Buoy combo scoring
 │   ├── SurfaceFxSystem.ts        # Pooled skidmarks, drift smoke & tire spray
 │   ├── TrafficSystem.ts          # Signal-yielding autonomous street traffic
@@ -171,7 +176,7 @@ src/
 ├── world/
 │   ├── CityBuilder.ts            # Procedural districts, Skyway, bridges, pier & dressing
 │   └── CityLayout.ts             # Road grid, district bounds, stalls & spawn coordinates
-└── __tests__/                    # 19 Vitest suites (145 tests) covering physics, AI, economy & systems
+└── __tests__/                    # 21 Vitest suites (166 tests) covering physics, AI, economy & systems
 ```
 
 ---
