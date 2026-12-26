@@ -48,6 +48,7 @@ import {
   UNDERGLOW_OPTIONS,
 } from '@/gameplay/GarageSystem';
 import { importPlayerSave, serializePlayerSave } from '@/gameplay/PlayerSaveSystem';
+import { computeMastery } from '@/gameplay/MasterySystem';
 import {
   GRAPHICS_PRESETS,
   TELEPORT_PRESETS,
@@ -257,6 +258,32 @@ export function WorldStudioDrawer() {
       (k) => graphics[k] !== basePreset[k],
     );
   }, [graphics]);
+
+  const mastery = useMemo(
+    () =>
+      computeMastery({
+        missionsCompleted: progress.completedMissionIds.length,
+        missionsTotal: missionSummaries.length || 6,
+        raceCircuitsWon: raceSummaries.filter((r) => r.wins > 0).length,
+        raceCircuitsTotal: raceSummaries.length || 3,
+        trophiesUnlocked: achievements.filter((a) => a.unlocked).length,
+        trophiesTotal: achievements.length || 12,
+        relicsCollected: collectibles.collected,
+        relicsTotal: collectibles.total,
+        speedTrapStars: speedTraps.earnedStars,
+        speedTrapStarsTotal: speedTraps.totalStars,
+      }),
+    [
+      progress.completedMissionIds.length,
+      missionSummaries.length,
+      raceSummaries,
+      achievements,
+      collectibles.collected,
+      collectibles.total,
+      speedTraps.earnedStars,
+      speedTraps.totalStars,
+    ],
+  );
 
   if (!studioOpen) return null;
 
@@ -1460,7 +1487,96 @@ export function WorldStudioDrawer() {
         )}
 
         {tab === 'missions' && (
-          <div className="space-y-3.5">
+          <div className="space-y-3">
+            {/* Compact Manila Mastery Card */}
+            <div
+              data-testid="manila-mastery-card"
+              className={`px-2.5 py-2 rounded-xl border space-y-1.5 transition ${
+                mastery.isComplete
+                  ? 'bg-gradient-to-br from-amber-500/20 via-yellow-500/12 to-emerald-500/12 border-amber-300/65 shadow-[0_0_16px_rgba(251,191,36,0.22)]'
+                  : 'bg-slate-950/65 border-amber-400/25'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[9px] font-black uppercase tracking-[0.14em] text-amber-300/95 shrink-0">
+                    Manila Mastery
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[8.5px] font-black truncate border ${
+                      mastery.isComplete
+                        ? 'bg-amber-400 text-slate-950 border-amber-200'
+                        : 'bg-amber-500/18 text-amber-200 border-amber-400/40'
+                    }`}
+                  >
+                    {mastery.rank}
+                  </span>
+                </div>
+                <span
+                  className={`text-sm font-black font-mono tabular-nums leading-none shrink-0 ${
+                    mastery.isComplete ? 'text-amber-300' : 'text-white'
+                  }`}
+                >
+                  {mastery.percent}%
+                </span>
+              </div>
+
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 transition-all duration-300"
+                  style={{ width: `${Math.max(0, Math.min(100, mastery.percent))}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[9px] leading-none">
+                {mastery.isComplete ? (
+                  <span className="font-black uppercase tracking-wider text-amber-300">
+                    100% MASTERED
+                  </span>
+                ) : (
+                  <span className="text-white/55 truncate">
+                    Next: <span className="font-bold text-white/85">{mastery.nextRank}</span> at{' '}
+                    <span className="font-mono font-bold text-amber-300/95 tabular-nums">
+                      {mastery.nextRankAt}%
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-5 gap-1 pt-0.5">
+                {mastery.pillars.map((p) => {
+                  const shortLabel =
+                    p.id === 'speed_traps'
+                      ? 'Traps'
+                      : p.id === 'missions'
+                        ? 'Missions'
+                        : p.id === 'races'
+                          ? 'Races'
+                          : p.id === 'trophies'
+                            ? 'Trophies'
+                            : 'Relics';
+                  const pct = Math.max(0, Math.min(100, Math.round(p.ratio * 100)));
+                  const isHex = p.color.startsWith('#') || p.color.startsWith('rgb');
+                  return (
+                    <div key={p.id} className="min-w-0 text-center space-y-0.5">
+                      <div className="text-[8px] font-bold text-white/55 truncate leading-none">
+                        {shortLabel}
+                      </div>
+                      <div className="h-1 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${isHex ? '' : p.color}`}
+                          style={isHex ? { width: `${pct}%`, backgroundColor: p.color } : { width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="text-[8px] font-mono tabular-nums text-white/80 leading-none">
+                        {p.done}/{p.total}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* 3-Pill Sub-Switcher (keeps 7-tab top bar intact) */}
             <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950/60 border border-white/10">
               {([

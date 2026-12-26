@@ -61,6 +61,7 @@ Repository: [github.com/michaelzliclican-hub/maynila-vice-archipelago](https://g
 - **6 Highway Speed Traps & Unified Player Save (`.maynila-save.json`)**
   - **6 pooled radar gantries** (Roxas Blvd, Ayala Ave, Central EDSA, Intramuros Ave, Y-gated Metro Skyway, Pasig Bridge) with 1–3★ tiers (`18` total stars), strobe flash, `₱750 / ₱1,500 / ₱2,500` cumulative bonuses + `₱300` PB reward, rose-amber radar minimap blips, and `localStorage` persistence (`maynila_speed_traps_v1`).
   - **Unified `.maynila-save.json` Export / Import** inside `F1` Studio `I/O` bundling all 9 verified `localStorage` keys with strict allowlist, schema, and 2 MB validation (`PlayerSaveSystem.ts`).
+- **100% Manila Mastery Tracker (`MasterySystem.ts`)** — weighted 5-pillar completion card (`Missions` 25%, `Races` 20%, `Trophies` 20%, `Relics` 20%, `Speed Traps` 15%) pinned atop `F1` → `Missions`, paired with a 6-tier Filipino rank ladder from *Baguhan* to *Vice Archipelago King*.
 
 ### Audio, Photo Mode & AI World Director
 - **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio (including procedural race, trophy, relic, firework & speed-trap SFX in `AudioEngine.ts`: `playRaceCountdown`, `playLapChime`, `playPodiumFinish`, `playAchievement`, `playCollectiblePickup`, `playFireworkBurst`, and `playSpeedTrapFlash`) plus four zero-asset FM stations:
@@ -111,7 +112,7 @@ pnpm dev
 | --- | --- |
 | `pnpm dev` | Start Vite dev server with HMR |
 | `pnpm exec tsc --noEmit` | Run strict TypeScript typecheck (also aliased as `pnpm typecheck`) |
-| `pnpm test -- --run` | Run Vitest unit test suite (21 test files, 166 tests) once |
+| `pnpm test -- --run` | Run Vitest unit test suite (22 test files, 174 tests) once |
 | `pnpm run build` | Build production bundle with vendor chunk splitting (`dist/`) |
 | `pnpm preview` | Preview the production build locally |
 
@@ -143,6 +144,7 @@ src/
 │   ├── CollectibleSystem.ts      # 15 Y-gated Golden Sampaguita / Heritage Relics & jackpot
 │   ├── DestructiblePropsSystem.ts# Physics-reactive roadside props
 │   ├── GarageSystem.ts           # Paints, finishes, underglow & 3-tier tuning costs/multipliers
+│   ├── MasterySystem.ts          # Weighted 5-pillar 100% mastery & 6-tier Filipino rank ladder
 │   ├── MissionDefinitions.ts     # 6 handcrafted Metro Manila mission specs
 │   ├── MissionSystem.ts          # Active mission timers, checkpoints & progression
 │   ├── PedestrianSystem.ts       # 36 contoured NPCs w/ phones, bags, hats & domed umbrellas
@@ -176,7 +178,7 @@ src/
 ├── world/
 │   ├── CityBuilder.ts            # Procedural districts, Skyway, bridges, pier & dressing
 │   └── CityLayout.ts             # Road grid, district bounds, stalls & spawn coordinates
-└── __tests__/                    # 21 Vitest suites (166 tests) covering physics, AI, economy & systems
+└── __tests__/                    # 22 Vitest suites (174 tests) covering physics, AI, economy & systems
 ```
 
 ---
