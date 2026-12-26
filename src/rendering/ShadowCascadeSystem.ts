@@ -138,7 +138,10 @@ export class ShadowCascadeSystem {
   private readonly lastSunColor = new THREE.Color('#ffb468');
   private lastSunIntensity = 2.85;
 
-  // Per-cascade update throttling state (near=every frame, mid=every 2nd / >0.6m / dot<0.9999, far=every 4th / >2.0m / dot<0.9998)
+  // Per-cascade update throttling state:
+  // - Cascade 0 (near, 0-25m): autoUpdate = true, every frame (crisp hero/vehicle shadows)
+  // - Cascade 1 (mid, 0-90m): every 2nd frame (even frames), unless teleport (>8m) or sharp sun shift
+  // - Cascade 2 (far, 0-shadowDistance): every 4th frame (staggered on frame%4===1), unless teleport (>20m) or sharp sun shift
   private frameCounter = 0;
   private forceFullUpdate = true;
   private readonly lastMidPos = new THREE.Vector3();
@@ -258,17 +261,20 @@ export class ShadowCascadeSystem {
     const force = this.forceFullUpdate;
     const cascadeCount = this.cascades.length;
 
+    // Interleave mid (even frames) and far (frame % 4 === 1) so 3-cascade mode paces 2->2->2->1
+    // shadow passes per 4 frames instead of spiking 3->1->2->1.
+    // Distance thresholds only break cadence on teleports/cuts (>8m mid, >20m far), NEVER during normal driving/racing.
     const shouldUpdateMid =
       force ||
       this.frameCounter % 2 === 0 ||
-      this.tmpFocus.distanceToSquared(this.lastMidPos) > 0.36 ||
-      this.tmpLightDir.dot(this.lastMidSunDir) < 0.9999;
+      this.tmpFocus.distanceToSquared(this.lastMidPos) > 64.0 ||
+      this.tmpLightDir.dot(this.lastMidSunDir) < 0.9995;
 
     const shouldUpdateFar =
       force ||
-      this.frameCounter % 4 === 0 ||
-      this.tmpFocus.distanceToSquared(this.lastFarPos) > 4.0 ||
-      this.tmpLightDir.dot(this.lastFarSunDir) < 0.9998;
+      (cascadeCount === 3 ? this.frameCounter % 4 === 1 : this.frameCounter % 2 === 1) ||
+      this.tmpFocus.distanceToSquared(this.lastFarPos) > 400.0 ||
+      this.tmpLightDir.dot(this.lastFarSunDir) < 0.999;
 
     let updatedMid = false;
     let updatedFar = false;
@@ -317,6 +323,10 @@ export class ShadowCascadeSystem {
     }
     this.lastSunDir.copy(this.tmpLightDir);
     this.forceFullUpdate = false;
+  }
+
+  forceUpdate(): void {
+    this.forceFullUpdate = true;
   }
 
   getActiveCascadeCount(): number {

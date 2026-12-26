@@ -37,6 +37,12 @@ function formatStopwatch(sec: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
+function formatSplitDelta(deltaSec: number): string {
+  const rounded = Math.round(deltaSec * 10) / 10;
+  if (Math.abs(rounded) < 0.05) return '0.0s';
+  return rounded > 0 ? `+${rounded.toFixed(1)}s` : `-${Math.abs(rounded).toFixed(1)}s`;
+}
+
 function formatOrdinal(pos: number): string {
   if (pos === 1) return '1ST';
   if (pos === 2) return '2ND';
@@ -318,6 +324,14 @@ export function HudOverlay() {
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-500/25 text-teal-200 border border-teal-400/35 tabular-nums shrink-0">
                 LAP {race.lap}/{Math.max(1, race.totalLaps)}
               </span>
+              {race.ghostActive && (
+                <span
+                  data-testid="race-ghost-badge"
+                  className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 shrink-0"
+                >
+                  GHOST
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 text-[11px] text-white/85 mt-0.5">
               <span className="uppercase text-[10px] font-bold tracking-wider text-white/60">
@@ -340,8 +354,22 @@ export function HudOverlay() {
 
           <div className="w-px h-7 bg-white/15 shrink-0" />
 
-          <div className="font-mono text-base font-black tabular-nums text-white shrink-0">
-            {formatStopwatch(race.elapsedSec)}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="font-mono text-base font-black tabular-nums text-white shrink-0">
+              {formatStopwatch(race.elapsedSec)}
+            </div>
+            {race.lastSplitDeltaTimer > 0 && race.lastSplitDeltaSec !== null && (
+              <span
+                data-testid="race-split-delta"
+                className={`font-mono text-[11px] font-black tabular-nums px-1.5 py-0.5 rounded-md border shrink-0 leading-none ${
+                  race.lastSplitDeltaSec <= 0
+                    ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
+                    : 'bg-rose-500/25 border-rose-400/50 text-rose-200'
+                }`}
+              >
+                {formatSplitDelta(race.lastSplitDeltaSec)}
+              </span>
+            )}
           </div>
 
           <button

@@ -105,6 +105,18 @@ function getTuningUpgradeCost(level: 1 | 2 | 3): number | null {
   return null;
 }
 
+function formatLapTime(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return '—';
+  const clamped = Math.max(0, sec);
+  const mins = Math.floor(clamped / 60);
+  const secs = Math.floor(clamped % 60);
+  const tenths = Math.floor((clamped % 1) * 10);
+  if (mins > 0) {
+    return `${mins}:${secs.toString().padStart(2, '0')}.${tenths}`;
+  }
+  return `${secs}.${tenths}s`;
+}
+
 function ToggleRow({
   label,
   sublabel,
@@ -1388,7 +1400,7 @@ export function WorldStudioDrawer() {
                   <button
                     key={subId}
                     type="button"
-                    data-testid={`missions-subtab-${subId}`}
+                    data-testid={`studio-subtab-${subId}`}
                     onClick={() => setMissionsSubtab(subId)}
                     className={`py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
                       active
@@ -1609,6 +1621,7 @@ export function WorldStudioDrawer() {
                             .toString()
                             .padStart(2, '0')}.${Math.floor((r.bestTimeSec % 1) * 10)}`
                         : '—';
+                    const bestLapLabel = formatLapTime(r.bestLapSec);
                     return (
                       <div
                         key={r.id}
@@ -1619,8 +1632,8 @@ export function WorldStudioDrawer() {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span
                                 className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded border shrink-0 ${
                                   r.mode === 'boat'
@@ -1633,14 +1646,26 @@ export function WorldStudioDrawer() {
                               <span className="font-bold text-[11px] text-white truncate">
                                 {r.title}
                               </span>
+                              {r.hasGhost && (
+                                <span
+                                  data-testid={`race-card-ghost-${r.id}`}
+                                  className="text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 shrink-0"
+                                >
+                                  GHOST
+                                </span>
+                              )}
                             </div>
-                            <div className="flex items-center gap-2 text-[9px] text-white/55 mt-1">
+                            <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[9px] text-white/55 mt-1">
                               <span className="font-semibold text-white/75">
                                 {r.laps} {r.laps === 1 ? 'Lap' : 'Laps'}
                               </span>
                               <span>•</span>
                               <span className="font-mono text-amber-300 tabular-nums">
                                 Best {bestLabel}
+                              </span>
+                              <span>•</span>
+                              <span className="font-mono text-teal-300 tabular-nums">
+                                Best Lap {bestLapLabel}
                               </span>
                               <span>•</span>
                               <span className="font-mono text-sky-300 tabular-nums">
@@ -1684,19 +1709,22 @@ export function WorldStudioDrawer() {
             {missionsSubtab === 'trophies' && (() => {
               const unlockedCount = achievements.filter((a) => a.unlocked).length;
               const totalCount = achievements.length || 12;
+              const earnedBonus = achievements
+                .filter((a) => a.unlocked)
+                .reduce((sum, a) => sum + a.rewardPhp, 0);
               return (
                 <div className="space-y-2.5">
-                  <div className="p-2.5 rounded-xl bg-slate-950/55 border border-white/12 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                  <div className="p-2.5 rounded-xl bg-slate-950/60 border border-white/12 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400/25 to-yellow-600/25 border border-amber-400/40 flex items-center justify-center shrink-0">
                         <Trophy className="w-3.5 h-3.5 text-amber-300" />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-[11px] font-black text-amber-200 tabular-nums leading-tight">
                           {unlockedCount}/{totalCount} Unlocked
                         </div>
-                        <div className="text-[9px] text-white/45 uppercase tracking-wider">
-                          Maynila Trophies
+                        <div className="text-[9px] text-white/55 font-mono tabular-nums leading-tight mt-0.5">
+                          ₱{earnedBonus.toLocaleString()} Bonus Earned
                         </div>
                       </div>
                     </div>
@@ -1706,7 +1734,7 @@ export function WorldStudioDrawer() {
                       onClick={() => dispatch({ type: 'RESET_ACHIEVEMENTS' })}
                       className="text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer shrink-0"
                     >
-                      Reset Trophies
+                      Reset
                     </button>
                   </div>
 
@@ -1715,48 +1743,55 @@ export function WorldStudioDrawer() {
                       Trophies are initializing…
                     </div>
                   ) : (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5" data-testid="trophies-list">
                       {achievements.map((a) => (
                         <div
                           key={a.id}
-                          className={`px-2.5 py-2 rounded-xl border flex items-center gap-2.5 transition ${
+                          data-testid={`trophy-card-${a.id}`}
+                          className={`px-2.5 py-2 rounded-xl border flex items-start gap-2.5 transition ${
                             a.unlocked
-                              ? 'bg-amber-500/12 border-amber-400/45'
-                              : 'bg-white/4 border-white/8 opacity-60'
+                              ? 'bg-amber-500/14 border-amber-400/50 shadow-[0_0_12px_rgba(251,191,36,0.08)]'
+                              : 'bg-slate-950/45 border-white/10'
                           }`}
                         >
                           <div
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border mt-0.5 ${
                               a.unlocked
                                 ? 'bg-gradient-to-br from-amber-400 to-yellow-600 border-amber-200/70 shadow-[0_0_10px_rgba(251,191,36,0.4)]'
-                                : 'bg-white/6 border-white/10'
+                                : 'bg-white/6 border-white/12'
                             }`}
                           >
                             {a.unlocked ? (
                               <Trophy className="w-3.5 h-3.5 text-slate-950" />
                             ) : (
-                              <Lock className="w-3 h-3 text-white/45" />
+                              <Lock className="w-3 h-3 text-white/50" />
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div
+                                className={`text-[11px] font-bold leading-tight ${
+                                  a.unlocked ? 'text-amber-200' : 'text-white/85'
+                                }`}
+                              >
+                                {a.title}
+                              </div>
+                              <span
+                                className={`text-[9px] font-mono font-bold tabular-nums shrink-0 leading-tight ${
+                                  a.unlocked ? 'text-emerald-300' : 'text-white/55'
+                                }`}
+                              >
+                                +₱{a.rewardPhp.toLocaleString()}
+                              </span>
+                            </div>
                             <div
-                              className={`text-[11px] font-bold truncate leading-tight ${
-                                a.unlocked ? 'text-amber-200' : 'text-white/75'
+                              className={`text-[9.5px] leading-snug mt-0.5 ${
+                                a.unlocked ? 'text-amber-100/75' : 'text-white/55'
                               }`}
                             >
-                              {a.title}
-                            </div>
-                            <div className="text-[9px] text-white/50 leading-snug truncate">
                               {a.description}
                             </div>
                           </div>
-                          <span
-                            className={`text-[9px] font-mono font-bold tabular-nums shrink-0 ${
-                              a.unlocked ? 'text-emerald-300' : 'text-white/40'
-                            }`}
-                          >
-                            +₱{a.rewardPhp.toLocaleString()}
-                          </span>
                         </div>
                       ))}
                     </div>

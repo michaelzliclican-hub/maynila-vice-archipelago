@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { PostProcessing, WebGPURenderer } from 'three/webgpu';
 import {
+  Fn,
+  If,
   blendColor,
   clamp,
   convertToTexture,
@@ -19,9 +21,11 @@ import {
   pow,
   renderOutput,
   roughness,
+  rtt,
   screenCoordinate,
   screenSize,
   screenUV,
+  select,
   smoothstep,
   uniform,
   uv,
@@ -106,6 +110,15 @@ export class MaynilaEngine {
   private graphics: GraphicsSettings = loadGraphicsSettings();
   private postProcessing: PostProcessing | null = null;
   private postDisposables: Array<{ dispose?: () => void }> = [];
+  private postDenoiseRtt: {
+    setSize: (width: number | null, height: number | null) => void;
+    renderTarget?: { dispose?: () => void } | null;
+    dispose?: () => void;
+  } | null = null;
+  private readonly tmpDrawingSize = new THREE.Vector2();
+  private lastResizeW = 0;
+  private lastResizeH = 0;
+  private lastResizeDpr = 0;
   private postStructKey = '';
   private postBloomStrength: { value: number } | null = null;
   private postSsrOpacity: { value: number } | null = null;
@@ -658,6 +671,14 @@ export class MaynilaEngine {
       this.postProcessing.dispose();
       this.postProcessing = null;
     }
+    if (this.postDenoiseRtt) {
+      try {
+        this.postDenoiseRtt.renderTarget?.dispose?.();
+      } catch {
+        // ignore partial disposal
+      }
+      this.postDenoiseRtt = null;
+    }
     for (const item of this.postDisposables) {
       try {
         item.dispose?.();
@@ -694,13 +715,20 @@ export class MaynilaEngine {
       // Configure minimal MRT needed for active effects so Low/Medium presets avoid unused MRT bandwidth
       if (g.ssrEnabled) {
         // Non-PBR materials (sky dome, sun, sprites, rain) have roughness === 0 -> skipped by SSR!
+        // Deadzone tiny barely-visible sheen (< 0.08) to exact 0.0 so SSRNode hits its early
+        // metalness.equal(0.0).discard() and skips its pixel-by-pixel raymarch completely.
         // Glossy wet asphalt puddles, ocean, clearcoat car paint, and CBD glass reflect crisply!
         const isPbrSurface = smoothstep(float(0.004), float(0.012), roughness);
-        const smoothDielectric = smoothstep(float(0.32), float(0.04), roughness)
+        const smoothDielectric = smoothstep(float(0.26), float(0.04), roughness)
           .mul(isPbrSurface)
           .mul(0.84);
-        const metallicReflect = metalness.mul(smoothstep(float(0.62), float(0.05), roughness));
-        const ssrReflectivity = max(metallicReflect, smoothDielectric);
+        const metallicReflect = metalness.mul(smoothstep(float(0.52), float(0.05), roughness));
+        const rawSsrReflectivity = max(metallicReflect, smoothDielectric);
+        const ssrReflectivity = select(
+          rawSsrReflectivity.greaterThan(0.08),
+          rawSsrReflectivity,
+          float(0.0),
+        );
 
         scenePass.setMRT(
           mrt({
@@ -722,7 +750,9 @@ export class MaynilaEngine {
       const scenePassColor = scenePass.getTextureNode('output');
       const scenePassDepth = scenePass.getTextureNode('depth');
 
-      // 1. Optional GTAO + Edge-Preserving Denoise
+      // 1. Optional GTAO + Half-Res Edge-Preserving Denoise
+      // DenoiseNode has no internal RenderTarget, so wrapping it in a half-res RTT cuts its
+      // 16-tap bilateral loop (48 texture fetches + 16 matrix transforms) by 4x with zero visible softness!
       let colorAfterAO: ReturnType<typeof vec4> | typeof scenePassColor = scenePassColor;
       if (g.gtaoEnabled) {
         const scenePassNormal = scenePass.getTextureNode('normal');
@@ -732,7 +762,8 @@ export class MaynilaEngine {
         aoPass.thickness.value = 1.25;
         aoPass.distanceExponent.value = 1.4;
         aoPass.scale.value = 1.12;
-        aoPass.samples.value = 8;
+        // In three@0.176.0 GTAONode, samples=6 yields 3 directions x 3 steps (18 depth fetches vs 24 at samples=8)
+        aoPass.samples.value = 6;
 
         const denoisePass = denoise(
           aoPass.getTextureNode(),
@@ -745,16 +776,29 @@ export class MaynilaEngine {
         denoisePass.depthPhi.value = 5.0;
         denoisePass.normalPhi.value = 5.0;
 
+        this.renderer.getDrawingBufferSize(this.tmpDrawingSize);
+        const halfW = Math.max(1, Math.round(this.tmpDrawingSize.x * 0.5));
+        const halfH = Math.max(1, Math.round(this.tmpDrawingSize.y * 0.5));
+        const denoiseRtt = rtt(denoisePass, halfW, halfH, { type: THREE.UnsignedByteType });
+        this.postDenoiseRtt = denoiseRtt as unknown as {
+          setSize: (width: number | null, height: number | null) => void;
+          renderTarget?: { dispose?: () => void } | null;
+          dispose?: () => void;
+        };
+
         this.postDisposables.push(
           aoPass as unknown as { dispose?: () => void },
           denoisePass as unknown as { dispose?: () => void },
+          denoiseRtt as unknown as { dispose?: () => void },
         );
 
-        const aoFactor = mix(float(0.36), float(1.0), clamp(denoisePass.r, float(0), float(1)));
+        const aoFactor = mix(float(0.36), float(1.0), clamp(denoiseRtt.r, float(0), float(1)));
         colorAfterAO = vec4(scenePassColor.rgb.mul(aoFactor), float(1.0));
       }
 
       // 2. Optional Live Screen-Space Reflections (wet monsoon puddles, ocean, car clearcoat, CBD glass)
+      // In three@0.176.0 SSRNode, _maxStep = sqrt(w^2 + h^2) scaled by resolutionScale.
+      // 0.4x resolution + maxDistance=16 cuts raymarch cost ~66% vs 0.5x/24 while staying crisp on cars & water.
       let colorAfterSSR: ReturnType<typeof vec4> | typeof scenePassColor | ReturnType<typeof blendColor> =
         colorAfterAO;
       let ssrOpacityRef: { value: number } | null = null;
@@ -768,9 +812,9 @@ export class MaynilaEngine {
           scenePassMetalness,
           this.camera,
         );
-        ssrPass.resolutionScale = 0.5;
-        ssrPass.maxDistance.value = 24;
-        ssrPass.thickness.value = 0.35;
+        ssrPass.resolutionScale = 0.4;
+        ssrPass.maxDistance.value = 16;
+        ssrPass.thickness.value = 0.42;
         ssrPass.opacity.value = 0.72;
         this.postDisposables.push(ssrPass as unknown as { dispose?: () => void });
         ssrOpacityRef = ssrPass.opacity;
@@ -851,15 +895,24 @@ export class MaynilaEngine {
           blurTex.sample(
             clamp(blurUv.sub(streakVec.mul(t)), vec2(0.002, 0.002), vec2(0.998, 0.998)),
           );
-        const blurredRgb = sampleStreak(0.0)
-          .rgb.mul(0.26)
-          .add(sampleStreak(0.2).rgb.mul(0.21))
-          .add(sampleStreak(0.4).rgb.mul(0.18))
-          .add(sampleStreak(0.6).rgb.mul(0.14))
-          .add(sampleStreak(0.8).rgb.mul(0.12))
-          .add(sampleStreak(1.0).rgb.mul(0.09));
+        // Uniform branch skips 5 extra full-res texture fetches whenever speed <= 60 km/h
+        const speedBlurFn = Fn(() => {
+          const outColor = blurTex.sample(blurUv).rgb.toVar();
+          If(uSpeedBlur.greaterThan(0.005), () => {
+            outColor.assign(
+              sampleStreak(0.0)
+                .rgb.mul(0.26)
+                .add(sampleStreak(0.2).rgb.mul(0.21))
+                .add(sampleStreak(0.4).rgb.mul(0.18))
+                .add(sampleStreak(0.6).rgb.mul(0.14))
+                .add(sampleStreak(0.8).rgb.mul(0.12))
+                .add(sampleStreak(1.0).rgb.mul(0.09)),
+            );
+          });
+          return vec4(outColor, float(1.0));
+        });
 
-        hdrNode = vec4(blurredRgb, float(1.0));
+        hdrNode = speedBlurFn();
         speedBlurUniform = uSpeedBlur;
       }
 
@@ -999,9 +1052,22 @@ export class MaynilaEngine {
   private handleResize = (): void => {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
+    const dpr = this.renderer.getPixelRatio();
+    if (w === this.lastResizeW && h === this.lastResizeH && Math.abs(dpr - this.lastResizeDpr) < 1e-4) {
+      return;
+    }
+    this.lastResizeW = w;
+    this.lastResizeH = h;
+    this.lastResizeDpr = dpr;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    if (this.postDenoiseRtt) {
+      this.renderer.getDrawingBufferSize(this.tmpDrawingSize);
+      const halfW = Math.max(1, Math.round(this.tmpDrawingSize.x * 0.5));
+      const halfH = Math.max(1, Math.round(this.tmpDrawingSize.y * 0.5));
+      this.postDenoiseRtt.setSize(halfW, halfH);
+    }
   };
 
   private spawnInitialVehicles(): void {
@@ -1200,6 +1266,7 @@ export class MaynilaEngine {
           new THREE.Vector3(cmd.position.x, cmd.position.y, cmd.position.z),
           cmd.yaw,
         );
+        this.shadowCascades.forceUpdate();
         if (this.gameMode === 'studio') {
           this.player.focusPoint(
             new THREE.Vector3(cmd.position.x, cmd.position.y, cmd.position.z),
@@ -1324,6 +1391,7 @@ export class MaynilaEngine {
         );
         this.prevPlayerPos.copy(this.player.position);
         this.hasPrevPlayerPos = true;
+        this.shadowCascades.forceUpdate();
         if (def.startWantedStars !== undefined) {
           this.wanted.setStars(def.startWantedStars, this.player.position);
           if (this.wantedGroup) this.ensureObjectNormals(this.wantedGroup);
@@ -1389,6 +1457,7 @@ export class MaynilaEngine {
           );
           this.prevPlayerPos.copy(this.player.position);
           this.hasPrevPlayerPos = true;
+          this.shadowCascades.forceUpdate();
           store.showToast(`Race: ${started.title}`);
         }
         this.ensureSceneGeometryNormals();
@@ -1699,6 +1768,7 @@ export class MaynilaEngine {
         );
         // Restore cinematic hero Coastal GT driving view on Roxas Baywalk Blvd
         this.seatPlayerInHeroVehicle();
+        this.shadowCascades.forceUpdate();
         store.showToast('World reset to Roxas Baywalk Sunset');
         this.syncUIState();
         return;
@@ -1755,17 +1825,19 @@ export class MaynilaEngine {
       new THREE.Vector3(snap.playerPosition.x, snap.playerPosition.y + 0.5, snap.playerPosition.z),
       snap.playerYaw,
     );
+    this.shadowCascades.forceUpdate();
   }
 
   private loop = (now: number): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    const realDt = Math.max(0.001, (now - this.lastFrameTime) / 1000);
+    const rawDt = Math.min(0.05, realDt);
     this.lastFrameTime = now;
     this.elapsed += rawDt;
 
-    this.fpsAccum += rawDt;
+    this.fpsAccum += Math.min(realDt, 1.0);
     this.fpsFrames++;
     if (this.fpsAccum >= 0.4) {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
@@ -2191,6 +2263,7 @@ export class MaynilaEngine {
     this.achievements.tick(rawDt);
 
     // Smooth per-frame vehicle FX (Monsoon rear-tire water-spray rooster tails + exhaust wisps + PNP lightbars)
+    const frameWantedStars = this.wanted.getState().stars;
     if (!this.simPaused) {
       for (const v of this.vehicles) {
         const isActive = v === this.player.activeVehicle;
@@ -2202,7 +2275,7 @@ export class MaynilaEngine {
           isActive ? activeThrottle : 0,
         );
         if (v.type === 'police') {
-          v.setSirenActive(isActive && this.wanted.getState().stars > 0, this.elapsed);
+          v.setSirenActive(isActive && frameWantedStars > 0, this.elapsed);
         }
       }
       this.surfaceFx.update(rawDt);
@@ -2217,7 +2290,7 @@ export class MaynilaEngine {
       speedKmh: this.player.activeVehicle?.getSpeedKmh() ?? (activeBoatSnapForAudio?.speedKmh ?? 0),
       rainIntensity: atmo.rainIntensity,
       distanceToShore: Math.max(0, this.player.position.x - this.layout.shoreX),
-      wantedStars: this.wanted.getState().stars,
+      wantedStars: frameWantedStars,
       nearestPoliceDist: this.wanted.getNearestUnitDistance(this.player.position),
       drifting: Boolean(this.player.activeVehicle?.isDrifting()),
     });

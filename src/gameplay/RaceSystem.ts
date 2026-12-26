@@ -5,6 +5,11 @@ import { createBoatRig, type BoatRig } from './BoatFactory';
 import { getWaveHeight, PIER_BOUNDS } from './WaterPhysics';
 
 export const RACES_STORAGE_KEY = 'maynila_races_v1';
+export const GHOSTS_STORAGE_KEY = 'maynila_race_ghosts_v1';
+
+export const GHOST_SAMPLE_INTERVAL_SEC = 0.1; // 10 Hz
+export const GHOST_MAX_SAMPLES_PER_LAP = 1200;
+const SPLIT_DELTA_DURATION_SEC = 2.4;
 
 export type RaceStatus = 'idle' | 'countdown' | 'racing' | 'finished';
 export type RaceMode = 'car' | 'boat';
@@ -19,6 +24,8 @@ export interface RaceSummary {
   prize3rdPhp: number;
   bestTimeSec: number | null;
   wins: number;
+  bestLapSec: number | null;
+  hasGhost: boolean;
 }
 
 export interface RaceState {
@@ -39,6 +46,17 @@ export interface RaceState {
   finishPosition: number | null;
   lastPrizePhp: number;
   resultBannerTimer: number;
+  lastSplitDeltaSec: number | null;
+  lastSplitDeltaTimer: number;
+  ghostActive: boolean;
+  bestLapSec: number | null;
+}
+
+export interface RacePerfStats {
+  rivalMeshCount: number;
+  rivalSpotLightCount: number;
+  gatePoolCount: number;
+  ghostActive: boolean;
 }
 
 export interface RaceUpdateResult {
@@ -72,9 +90,32 @@ export interface RaceDefinition {
 export interface RaceRecord {
   bestTimeSec: number | null;
   wins: number;
+  bestGateSplits: number[];
 }
 
 export type RaceRecordsMap = Record<string, RaceRecord>;
+
+export interface GhostSample {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface GhostPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface GhostRecord {
+  bestLapSec: number;
+  samples: GhostSample[];
+}
+
+export type GhostRecordsMap = Record<string, GhostRecord>;
 
 export interface RaceBlip {
   id: string;
@@ -208,6 +249,8 @@ interface RivalRuntime {
   carRig: VehicleRig | null;
   boatRig: BoatRig | null;
   fallbackMesh: THREE.Mesh | null;
+  meshCount: number;
+  spotLightCount: number;
 }
 
 function getSafeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
@@ -228,6 +271,32 @@ function getSafeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   }
 }
 
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function sanitizeGateSplits(raw: unknown, maxLen: number): number[] {
+  if (!Array.isArray(raw)) return [];
+  const limit = Math.min(raw.length, maxLen);
+  const out: number[] = [];
+  for (let i = 0; i < limit; i++) {
+    const val = raw[i];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      out.push(round2(val));
+    } else {
+      out.push(0);
+    }
+  }
+  while (out.length > 0 && out[out.length - 1] === 0) {
+    out.pop();
+  }
+  return out;
+}
+
 export function sanitizeRaceRecords(raw: unknown): RaceRecordsMap {
   const result: RaceRecordsMap = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -235,19 +304,21 @@ export function sanitizeRaceRecords(raw: unknown): RaceRecordsMap {
   }
 
   for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
-    if (!RACE_MAP.has(id) || !entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    const race = RACE_MAP.get(id);
+    if (!race || !entry || typeof entry !== 'object' || Array.isArray(entry)) {
       continue;
     }
     const obj = entry as Record<string, unknown>;
     const bestTimeSec =
       typeof obj.bestTimeSec === 'number' && Number.isFinite(obj.bestTimeSec) && obj.bestTimeSec > 0
-        ? Math.round(obj.bestTimeSec * 100) / 100
+        ? round2(obj.bestTimeSec)
         : null;
     const wins =
       typeof obj.wins === 'number' && Number.isFinite(obj.wins) && obj.wins >= 0
         ? Math.floor(obj.wins)
         : 0;
-    result[id] = { bestTimeSec, wins };
+    const bestGateSplits = sanitizeGateSplits(obj.bestGateSplits, race.laps * race.gates.length);
+    result[id] = { bestTimeSec, wins, bestGateSplits };
   }
 
   return result;
@@ -277,11 +348,78 @@ export function saveRaceRecords(records: RaceRecordsMap): void {
   }
 }
 
-function ensureNormals(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  if (!geo.attributes.normal) {
-    geo.computeVertexNormals();
+export function sanitizeGhostRecords(raw: unknown): GhostRecordsMap {
+  const result: GhostRecordsMap = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return result;
   }
-  return geo;
+
+  for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!RACE_MAP.has(id) || !entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    const obj = entry as Record<string, unknown>;
+    const bestLapSec =
+      typeof obj.bestLapSec === 'number' && Number.isFinite(obj.bestLapSec) && obj.bestLapSec > 0
+        ? round2(obj.bestLapSec)
+        : null;
+    if (bestLapSec === null || !Array.isArray(obj.samples)) {
+      continue;
+    }
+
+    const samples: GhostSample[] = [];
+    for (let i = 0; i < obj.samples.length && samples.length < GHOST_MAX_SAMPLES_PER_LAP; i++) {
+      const s = obj.samples[i];
+      if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
+      const so = s as Record<string, unknown>;
+      if (
+        typeof so.t !== 'number' || !Number.isFinite(so.t) || so.t < 0 ||
+        typeof so.x !== 'number' || !Number.isFinite(so.x) ||
+        typeof so.y !== 'number' || !Number.isFinite(so.y) ||
+        typeof so.z !== 'number' || !Number.isFinite(so.z) ||
+        typeof so.yaw !== 'number' || !Number.isFinite(so.yaw)
+      ) {
+        continue;
+      }
+      samples.push({
+        t: round2(so.t),
+        x: round2(so.x),
+        y: round2(so.y),
+        z: round2(so.z),
+        yaw: round3(so.yaw),
+      });
+    }
+
+    if (samples.length === 0) continue;
+    samples.sort((a, b) => a.t - b.t);
+    result[id] = { bestLapSec, samples };
+  }
+
+  return result;
+}
+
+export function loadGhostRecords(): GhostRecordsMap {
+  const storage = getSafeStorage();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(GHOSTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return sanitizeGhostRecords(parsed);
+  } catch {
+    return {};
+  }
+}
+
+export function saveGhostRecords(records: GhostRecordsMap): void {
+  const storage = getSafeStorage();
+  if (!storage) return;
+  try {
+    const sanitized = sanitizeGhostRecords(records);
+    storage.setItem(GHOSTS_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore quota or restricted-context storage errors
+  }
 }
 
 function wrapAngle(rad: number): number {
@@ -289,6 +427,63 @@ function wrapAngle(rad: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+/**
+ * Smoothly interpolates a recorded ghost sample trace at `lapElapsedSec`.
+ * Uses linear interpolation for position and shortest-arc interpolation for yaw.
+ */
+export function sampleGhostPose(
+  samples: readonly GhostSample[],
+  lapElapsedSec: number,
+): GhostPose | null {
+  const len = samples.length;
+  if (len === 0) return null;
+  if (len === 1) {
+    const only = samples[0];
+    return { x: only.x, y: only.y, z: only.z, yaw: only.yaw };
+  }
+
+  const t = Number.isFinite(lapElapsedSec) ? lapElapsedSec : samples[0].t;
+  if (t <= samples[0].t) {
+    const first = samples[0];
+    return { x: first.x, y: first.y, z: first.z, yaw: first.yaw };
+  }
+  const last = samples[len - 1];
+  if (t >= last.t) {
+    return { x: last.x, y: last.y, z: last.z, yaw: last.yaw };
+  }
+
+  // Binary search for bracket [lo, lo + 1] such that samples[lo].t <= t <= samples[lo + 1].t
+  let lo = 0;
+  let hi = len - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t <= t) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const a = samples[lo];
+  const b = samples[hi];
+  const span = b.t - a.t;
+  const alpha = span > 1e-6 ? clamp((t - a.t) / span, 0, 1) : 0;
+
+  return {
+    x: a.x + (b.x - a.x) * alpha,
+    y: a.y + (b.y - a.y) * alpha,
+    z: a.z + (b.z - a.z) * alpha,
+    yaw: wrapAngle(a.yaw + wrapAngle(b.yaw - a.yaw) * alpha),
+  };
+}
+
+function ensureNormals(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  return geo;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -299,10 +494,44 @@ function segmentLength(ax: number, az: number, bx: number, bz: number): number {
   return Math.max(1, Math.hypot(bx - ax, bz - az));
 }
 
+function optimizeRivalHierarchy(
+  root: THREE.Object3D,
+  animatedPivots: Set<THREE.Object3D>,
+): { meshCount: number; spotLightCount: number } {
+  const lightsToRemove: THREE.Object3D[] = [];
+  let meshCount = 0;
+
+  root.traverse((obj) => {
+    if (obj instanceof THREE.SpotLight || obj instanceof THREE.PointLight) {
+      lightsToRemove.push(obj);
+      return;
+    }
+    if (obj instanceof THREE.Mesh) {
+      meshCount += 1;
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      if (obj !== root && !animatedPivots.has(obj)) {
+        obj.matrixAutoUpdate = false;
+        obj.updateMatrix();
+      }
+    } else if (obj !== root && !animatedPivots.has(obj) && obj.children.length === 0) {
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+    }
+  });
+
+  for (const light of lightsToRemove) {
+    light.parent?.remove(light);
+  }
+
+  return { meshCount, spotLightCount: 0 };
+}
+
 export class RaceSystem {
   private readonly scene: THREE.Scene | null;
   private readonly textures: ProceduralTexturePack | null;
   private records: RaceRecordsMap;
+  private ghostRecords: GhostRecordsMap;
 
   private status: RaceStatus = 'idle';
   private activeRace: RaceDefinition | null = null;
@@ -311,12 +540,29 @@ export class RaceSystem {
   private lap = 1;
   private gateIndex = 0;
   private raceElapsedSec = 0;
+  private lapElapsedSec = 0;
   private distanceToGate = 0;
   private position = 1;
   private finishPosition: number | null = null;
   private lastPrizePhp = 0;
   private resultBannerTimer = 0;
+  private lastSplitDeltaSec: number | null = null;
+  private lastSplitDeltaTimer = 0;
+  private runGateSplits: number[] = [];
+
+  // Ghost recording & playback
+  private ghostActive = false;
+  private activeGhostSamples: GhostSample[] = [];
+  private currentLapSamples: GhostSample[] = [];
+  private sampleAccumSec = 0;
+  private prevPlayerX = 0;
+  private prevPlayerZ = 0;
+  private hasPrevPlayerPos = false;
+  private lastPlayerYaw = 0;
+
   private rivals: RivalRuntime[] = [];
+  private rivalMeshCount = 0;
+  private rivalSpotLightCount = 0;
 
   // 3D visuals (created only when scene !== null)
   private rootGroup: THREE.Group | null = null;
@@ -324,30 +570,59 @@ export class RaceSystem {
   private activeGateGroup: THREE.Group | null = null;
   private activeGateRing: THREE.Mesh | null = null;
   private activeGatePillar: THREE.Mesh | null = null;
+  private activeGatePillarMat: THREE.MeshBasicMaterial | null = null;
   private activeGateBase: THREE.Mesh | null = null;
   private previewGateGroup: THREE.Group | null = null;
   private previewGateRing: THREE.Mesh | null = null;
-  private geometries: THREE.BufferGeometry[] = [];
-  private materials: THREE.Material[] = [];
+
+  // Shared / pooled gate and fallback resources (disposed once in dispose())
+  private gateGeometries: THREE.BufferGeometry[] = [];
+  private gateMaterials: THREE.Material[] = [];
+  private fallbackCarGeo: THREE.BufferGeometry | null = null;
+  private fallbackCarMats: Map<string, THREE.MeshStandardMaterial> = new Map();
+
+  // Lightweight reusable translucent cyan-gold ghost rig (disposed on abandon/finish/dispose)
+  private ghostGroup: THREE.Group | null = null;
+  private ghostMode: RaceMode | null = null;
+  private ghostGeometries: THREE.BufferGeometry[] = [];
+  private ghostMaterials: THREE.Material[] = [];
+
+  // Cached gate transform state to skip redundant matrix/material writes
+  private lastGateVisible = false;
+  private lastGateX = Number.NaN;
+  private lastGateY = Number.NaN;
+  private lastGateZ = Number.NaN;
+  private lastGateYaw = Number.NaN;
+  private lastGateRingScale = Number.NaN;
+  private lastGateBaseY = Number.NaN;
+  private lastGateBaseScale = Number.NaN;
+  private lastPillarOpacity = Number.NaN;
+  private lastPreviewVisible = false;
+  private lastPreviewX = Number.NaN;
+  private lastPreviewY = Number.NaN;
+  private lastPreviewZ = Number.NaN;
+  private lastPreviewYaw = Number.NaN;
+  private lastPreviewScale = Number.NaN;
 
   constructor(scene: THREE.Scene | null, textures: ProceduralTexturePack | null = null) {
     this.scene = scene;
     this.textures = textures;
     this.records = loadRaceRecords();
+    this.ghostRecords = loadGhostRecords();
 
     if (this.scene) {
       this.buildVisuals(this.scene);
     }
   }
 
-  private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
+  private trackGateGeo<T extends THREE.BufferGeometry>(geo: T): T {
     ensureNormals(geo);
-    this.geometries.push(geo);
+    this.gateGeometries.push(geo);
     return geo;
   }
 
-  private trackMat<T extends THREE.Material>(mat: T): T {
-    this.materials.push(mat);
+  private trackGateMat<T extends THREE.Material>(mat: T): T {
+    this.gateMaterials.push(mat);
     return mat;
   }
 
@@ -366,8 +641,8 @@ export class RaceSystem {
     activeGroup.name = 'race-active-gate';
     activeGroup.visible = false;
 
-    const activeRingGeo = this.trackGeo(new THREE.TorusGeometry(5.2, 0.36, 12, 40));
-    const activeRingMat = this.trackMat(
+    const activeRingGeo = this.trackGateGeo(new THREE.TorusGeometry(5.2, 0.36, 12, 40));
+    const activeRingMat = this.trackGateMat(
       new THREE.MeshBasicMaterial({
         color: '#2dd4bf',
         transparent: true,
@@ -376,10 +651,12 @@ export class RaceSystem {
       }),
     );
     const activeRing = new THREE.Mesh(activeRingGeo, activeRingMat);
+    activeRing.castShadow = false;
+    activeRing.receiveShadow = false;
     activeGroup.add(activeRing);
 
-    const activeInnerRingGeo = this.trackGeo(new THREE.TorusGeometry(4.75, 0.14, 10, 36));
-    const activeInnerRingMat = this.trackMat(
+    const activeInnerRingGeo = this.trackGateGeo(new THREE.TorusGeometry(4.75, 0.14, 10, 36));
+    const activeInnerRingMat = this.trackGateMat(
       new THREE.MeshBasicMaterial({
         color: '#fbbf24',
         transparent: true,
@@ -387,10 +664,15 @@ export class RaceSystem {
         depthWrite: false,
       }),
     );
-    activeGroup.add(new THREE.Mesh(activeInnerRingGeo, activeInnerRingMat));
+    const activeInnerRing = new THREE.Mesh(activeInnerRingGeo, activeInnerRingMat);
+    activeInnerRing.castShadow = false;
+    activeInnerRing.receiveShadow = false;
+    activeInnerRing.matrixAutoUpdate = false;
+    activeInnerRing.updateMatrix();
+    activeGroup.add(activeInnerRing);
 
-    const pillarGeo = this.trackGeo(new THREE.CylinderGeometry(1.1, 2.2, 24, 20, 1, true));
-    const pillarMat = this.trackMat(
+    const pillarGeo = this.trackGateGeo(new THREE.CylinderGeometry(1.1, 2.2, 24, 20, 1, true));
+    const pillarMat = this.trackGateMat(
       new THREE.MeshBasicMaterial({
         color: '#fbbf24',
         transparent: true,
@@ -402,11 +684,13 @@ export class RaceSystem {
     );
     const pillar = new THREE.Mesh(pillarGeo, pillarMat);
     pillar.position.y = 9.5;
+    pillar.castShadow = false;
+    pillar.receiveShadow = false;
     activeGroup.add(pillar);
 
-    const baseGeo = this.trackGeo(new THREE.RingGeometry(2.6, 5.4, 32));
+    const baseGeo = this.trackGateGeo(new THREE.RingGeometry(2.6, 5.4, 32));
     baseGeo.rotateX(-Math.PI * 0.5);
-    const baseMat = this.trackMat(
+    const baseMat = this.trackGateMat(
       new THREE.MeshBasicMaterial({
         color: '#14b8a6',
         transparent: true,
@@ -418,12 +702,15 @@ export class RaceSystem {
     );
     const base = new THREE.Mesh(baseGeo, baseMat);
     base.position.y = -2.4;
+    base.castShadow = false;
+    base.receiveShadow = false;
     activeGroup.add(base);
 
     root.add(activeGroup);
     this.activeGateGroup = activeGroup;
     this.activeGateRing = activeRing;
     this.activeGatePillar = pillar;
+    this.activeGatePillarMat = pillarMat;
     this.activeGateBase = base;
 
     // Preview ring for the following gate
@@ -431,8 +718,8 @@ export class RaceSystem {
     previewGroup.name = 'race-preview-gate';
     previewGroup.visible = false;
 
-    const previewRingGeo = this.trackGeo(new THREE.TorusGeometry(4.6, 0.2, 8, 32));
-    const previewRingMat = this.trackMat(
+    const previewRingGeo = this.trackGateGeo(new THREE.TorusGeometry(4.6, 0.2, 8, 32));
+    const previewRingMat = this.trackGateMat(
       new THREE.MeshBasicMaterial({
         color: '#fde68a',
         transparent: true,
@@ -441,6 +728,8 @@ export class RaceSystem {
       }),
     );
     const previewRing = new THREE.Mesh(previewRingGeo, previewRingMat);
+    previewRing.castShadow = false;
+    previewRing.receiveShadow = false;
     previewGroup.add(previewRing);
 
     root.add(previewGroup);
@@ -448,6 +737,128 @@ export class RaceSystem {
     this.previewGateRing = previewRing;
 
     scene.add(root);
+  }
+
+  private getPooledFallbackCarGeo(): THREE.BufferGeometry {
+    if (!this.fallbackCarGeo) {
+      this.fallbackCarGeo = ensureNormals(new THREE.BoxGeometry(2.0, 1.0, 4.3));
+    }
+    return this.fallbackCarGeo;
+  }
+
+  private getPooledFallbackCarMat(colorHex: string): THREE.MeshStandardMaterial {
+    let mat = this.fallbackCarMats.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: 0.35,
+        metalness: 0.4,
+      });
+      this.fallbackCarMats.set(colorHex, mat);
+    }
+    return mat;
+  }
+
+  private ensureGhostRig(mode: RaceMode): void {
+    if (!this.rootGroup) return;
+    if (this.ghostGroup && this.ghostMode === mode) {
+      this.ghostGroup.visible = true;
+      return;
+    }
+
+    // Mode changed or first spawn: clean any old ghost shell so only ONE exists
+    this.clearGhostRig();
+
+    const group = new THREE.Group();
+    group.name = 'race-ghost-rig';
+    group.visible = true;
+
+    const cyanMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const goldMat = new THREE.MeshBasicMaterial({
+      color: '#fbbf24',
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.ghostMaterials.push(cyanMat, goldMat);
+
+    const addPart = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+    ): void => {
+      ensureNormals(geo);
+      this.ghostGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      if (rx !== 0) mesh.rotation.x = rx;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.renderOrder = 3;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      group.add(mesh);
+    };
+
+    if (mode === 'boat') {
+      // Sleek translucent cyan-gold ghost bangka/cruiser hull
+      addPart(new THREE.BoxGeometry(1.65, 0.55, 5.1), cyanMat, 0, 0.32, 0);
+      addPart(new THREE.BoxGeometry(1.1, 0.42, 1.9), goldMat, 0, 0.78, -0.35);
+      addPart(new THREE.ConeGeometry(0.84, 1.35, 4), cyanMat, 0, 0.38, 3.1, Math.PI * 0.5);
+      addPart(new THREE.BoxGeometry(0.26, 0.06, 4.4), goldMat, 0, 0.62, 0.15);
+    } else {
+      // Sleek translucent cyan-gold ghost coupe silhouette
+      addPart(new THREE.BoxGeometry(1.92, 0.54, 4.35), cyanMat, 0, 0.34, 0);
+      addPart(new THREE.BoxGeometry(1.5, 0.48, 2.05), cyanMat, 0, 0.82, -0.2);
+      addPart(new THREE.BoxGeometry(1.86, 0.09, 0.36), goldMat, 0, 0.76, -1.96);
+      addPart(new THREE.BoxGeometry(0.26, 0.05, 4.1), goldMat, 0, 0.64, 0.05);
+    }
+
+    this.rootGroup.add(group);
+    this.ghostGroup = group;
+    this.ghostMode = mode;
+  }
+
+  private clearGhostRig(): void {
+    if (this.ghostGroup) {
+      this.rootGroup?.remove(this.ghostGroup);
+      this.ghostGroup = null;
+    }
+    for (const g of this.ghostGeometries) g.dispose();
+    for (const m of this.ghostMaterials) m.dispose();
+    this.ghostGeometries = [];
+    this.ghostMaterials = [];
+    this.ghostMode = null;
+  }
+
+  private syncGhostVisual(): void {
+    if (!this.ghostActive || this.activeGhostSamples.length === 0 || !this.activeRace) {
+      if (this.ghostGroup) this.ghostGroup.visible = false;
+      return;
+    }
+    const pose = sampleGhostPose(this.activeGhostSamples, this.lapElapsedSec);
+    if (!pose) {
+      if (this.ghostGroup) this.ghostGroup.visible = false;
+      return;
+    }
+    if (this.rootGroup) {
+      this.ensureGhostRig(this.activeRace.mode);
+      if (this.ghostGroup) {
+        this.ghostGroup.visible = true;
+        this.ghostGroup.position.set(pose.x, pose.y, pose.z);
+        this.ghostGroup.rotation.set(0, pose.yaw, 0);
+      }
+    }
   }
 
   private clearRivals(): void {
@@ -462,15 +873,12 @@ export class RaceSystem {
       }
       if (r.fallbackMesh) {
         this.rivalGroup?.remove(r.fallbackMesh);
-        r.fallbackMesh.geometry.dispose();
-        if (Array.isArray(r.fallbackMesh.material)) {
-          for (const m of r.fallbackMesh.material) m.dispose();
-        } else {
-          r.fallbackMesh.material.dispose();
-        }
+        // Geometry & material are pooled and disposed in dispose()
       }
     }
     this.rivals = [];
+    this.rivalMeshCount = 0;
+    this.rivalSpotLightCount = 0;
   }
 
   private spawnRivals(race: RaceDefinition): void {
@@ -495,6 +903,9 @@ export class RaceSystem {
             { back: 10.6, side: 3.4 },
           ];
 
+    let totalMeshes = 0;
+    let totalSpotLights = 0;
+
     for (let i = 0; i < RIVAL_PROFILES.length; i++) {
       const profile = RIVAL_PROFILES[i];
       const off = gridOffsets[i];
@@ -511,12 +922,17 @@ export class RaceSystem {
       let carRig: VehicleRig | null = null;
       let boatRig: BoatRig | null = null;
       let fallbackMesh: THREE.Mesh | null = null;
+      let meshCount = 0;
+      let spotLightCount = 0;
 
       if (this.rivalGroup) {
         if (race.mode === 'boat') {
           boatRig = createBoatRig(i === 0 ? 'speedboat' : 'bangka');
           boatRig.root.position.set(rx, ry, rz);
           boatRig.root.rotation.set(0, race.startYaw, 0);
+          const stats = optimizeRivalHierarchy(boatRig.root, new Set([boatRig.propeller]));
+          meshCount = stats.meshCount;
+          spotLightCount = stats.spotLightCount;
           this.rivalGroup.add(boatRig.root);
         } else if (this.textures) {
           carRig = createVehicleRig('sportscar', this.textures, profile.vehicleColorIndex, {
@@ -524,21 +940,28 @@ export class RaceSystem {
           });
           carRig.root.position.set(rx, ry, rz);
           carRig.root.rotation.set(0, race.startYaw, 0);
+          const stats = optimizeRivalHierarchy(carRig.root, new Set(carRig.wheels));
+          meshCount = stats.meshCount;
+          spotLightCount = stats.spotLightCount;
           this.rivalGroup.add(carRig.root);
         } else {
-          // Headless/minimal-texture fallback car chassis with valid normals
-          const geo = ensureNormals(new THREE.BoxGeometry(2.0, 1.0, 4.3));
-          const mat = new THREE.MeshStandardMaterial({
-            color: profile.colorHex,
-            roughness: 0.35,
-            metalness: 0.4,
-          });
-          fallbackMesh = new THREE.Mesh(geo, mat);
+          // Headless/minimal-texture pooled fallback car chassis with valid normals
+          fallbackMesh = new THREE.Mesh(
+            this.getPooledFallbackCarGeo(),
+            this.getPooledFallbackCarMat(profile.colorHex),
+          );
           fallbackMesh.position.set(rx, ry, rz);
           fallbackMesh.rotation.y = race.startYaw;
+          fallbackMesh.castShadow = false;
+          fallbackMesh.receiveShadow = false;
+          meshCount = 1;
+          spotLightCount = 0;
           this.rivalGroup.add(fallbackMesh);
         }
       }
+
+      totalMeshes += meshCount;
+      totalSpotLights += spotLightCount;
 
       this.rivals.push({
         id: `rival-${i + 1}`,
@@ -555,8 +978,13 @@ export class RaceSystem {
         carRig,
         boatRig,
         fallbackMesh,
+        meshCount,
+        spotLightCount,
       });
     }
+
+    this.rivalMeshCount = totalMeshes;
+    this.rivalSpotLightCount = totalSpotLights;
   }
 
   private getGateOrientationYaw(race: RaceDefinition, idx: number): number {
@@ -573,8 +1001,14 @@ export class RaceSystem {
       this.activeRace !== null && (this.status === 'countdown' || this.status === 'racing');
 
     if (!showGates || !this.activeRace) {
-      this.activeGateGroup.visible = false;
-      this.previewGateGroup.visible = false;
+      if (this.lastGateVisible) {
+        this.activeGateGroup.visible = false;
+        this.lastGateVisible = false;
+      }
+      if (this.lastPreviewVisible) {
+        this.previewGateGroup.visible = false;
+        this.lastPreviewVisible = false;
+      }
       return;
     }
 
@@ -587,42 +1021,100 @@ export class RaceSystem {
       : currGate.y + 2.6;
     const currYaw = this.getGateOrientationYaw(race, this.gateIndex);
 
-    this.activeGateGroup.visible = true;
-    this.activeGateGroup.position.set(currGate.x, currY, currGate.z);
-    this.activeGateGroup.rotation.y = currYaw;
+    if (!this.lastGateVisible) {
+      this.activeGateGroup.visible = true;
+      this.lastGateVisible = true;
+    }
+    if (
+      Math.abs(currGate.x - this.lastGateX) > 1e-3 ||
+      Math.abs(currY - this.lastGateY) > 1e-3 ||
+      Math.abs(currGate.z - this.lastGateZ) > 1e-3
+    ) {
+      this.activeGateGroup.position.set(currGate.x, currY, currGate.z);
+      this.lastGateX = currGate.x;
+      this.lastGateY = currY;
+      this.lastGateZ = currGate.z;
+    }
+    if (Math.abs(currYaw - this.lastGateYaw) > 1e-3 || Number.isNaN(this.lastGateYaw)) {
+      this.activeGateGroup.rotation.y = currYaw;
+      this.lastGateYaw = currYaw;
+    }
 
     const baseScale = isBoat ? 1.2 : 1.0;
     const pulse = 1 + Math.sin(elapsedSec * 4.6) * 0.08;
-    if (this.activeGateRing) {
-      this.activeGateRing.scale.set(baseScale * pulse, baseScale * pulse, 1);
+    const ringScale = baseScale * pulse;
+    if (
+      this.activeGateRing &&
+      (Math.abs(ringScale - this.lastGateRingScale) > 0.002 || Number.isNaN(this.lastGateRingScale))
+    ) {
+      this.activeGateRing.scale.set(ringScale, ringScale, 1);
+      this.lastGateRingScale = ringScale;
     }
     if (this.activeGatePillar) {
       this.activeGatePillar.rotation.y = elapsedSec * 0.7;
-      const mat = this.activeGatePillar.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.14 + Math.sin(elapsedSec * 3.8) * 0.05;
+      const nextOpacity = 0.14 + Math.sin(elapsedSec * 3.8) * 0.05;
+      if (
+        this.activeGatePillarMat &&
+        (Math.abs(nextOpacity - this.lastPillarOpacity) > 0.004 ||
+          Number.isNaN(this.lastPillarOpacity))
+      ) {
+        this.activeGatePillarMat.opacity = nextOpacity;
+        this.lastPillarOpacity = nextOpacity;
+      }
     }
     if (this.activeGateBase) {
-      this.activeGateBase.position.y = isBoat ? -2.65 : -2.42;
+      const baseY = isBoat ? -2.65 : -2.42;
+      if (baseY !== this.lastGateBaseY) {
+        this.activeGateBase.position.y = baseY;
+        this.lastGateBaseY = baseY;
+      }
       const basePulse = baseScale * (0.96 + Math.sin(elapsedSec * 3.2) * 0.07);
-      this.activeGateBase.scale.set(basePulse, 1, basePulse);
+      if (
+        Math.abs(basePulse - this.lastGateBaseScale) > 0.002 ||
+        Number.isNaN(this.lastGateBaseScale)
+      ) {
+        this.activeGateBase.scale.set(basePulse, 1, basePulse);
+        this.lastGateBaseScale = basePulse;
+      }
     }
 
     // Show preview gate unless we're on the very last gate of the final lap
     const isFinalGate = this.lap >= race.laps && this.gateIndex === race.gates.length - 1;
     if (isFinalGate) {
-      this.previewGateGroup.visible = false;
+      if (this.lastPreviewVisible) {
+        this.previewGateGroup.visible = false;
+        this.lastPreviewVisible = false;
+      }
     } else {
       const nextIdx = (this.gateIndex + 1) % race.gates.length;
       const nextGate = race.gates[nextIdx];
       const nextY = isBoat
         ? getWaveHeight(nextGate.x, nextGate.z, elapsedSec, rainIntensity) + 2.5
         : nextGate.y + 2.4;
-      this.previewGateGroup.visible = true;
-      this.previewGateGroup.position.set(nextGate.x, nextY, nextGate.z);
-      this.previewGateGroup.rotation.y = this.getGateOrientationYaw(race, nextIdx);
-      if (this.previewGateRing) {
-        const previewScale = isBoat ? 1.15 : 0.95;
+      const nextYaw = this.getGateOrientationYaw(race, nextIdx);
+
+      if (!this.lastPreviewVisible) {
+        this.previewGateGroup.visible = true;
+        this.lastPreviewVisible = true;
+      }
+      if (
+        Math.abs(nextGate.x - this.lastPreviewX) > 1e-3 ||
+        Math.abs(nextY - this.lastPreviewY) > 1e-3 ||
+        Math.abs(nextGate.z - this.lastPreviewZ) > 1e-3
+      ) {
+        this.previewGateGroup.position.set(nextGate.x, nextY, nextGate.z);
+        this.lastPreviewX = nextGate.x;
+        this.lastPreviewY = nextY;
+        this.lastPreviewZ = nextGate.z;
+      }
+      if (Math.abs(nextYaw - this.lastPreviewYaw) > 1e-3 || Number.isNaN(this.lastPreviewYaw)) {
+        this.previewGateGroup.rotation.y = nextYaw;
+        this.lastPreviewYaw = nextYaw;
+      }
+      const previewScale = isBoat ? 1.15 : 0.95;
+      if (this.previewGateRing && previewScale !== this.lastPreviewScale) {
         this.previewGateRing.scale.set(previewScale, previewScale, 1);
+        this.lastPreviewScale = previewScale;
       }
     }
   }
@@ -772,8 +1264,11 @@ export class RaceSystem {
         if (a.carRig) {
           a.carRig.root.position.set(a.x, a.y, a.z);
           a.carRig.root.rotation.y = a.yaw;
-          for (const w of a.carRig.wheels) {
-            w.rotation.x += (a.speed * dt) / 0.38;
+          const wheelStep = (a.speed * dt) / 0.38;
+          if (wheelStep !== 0) {
+            for (let wi = 0; wi < a.carRig.wheels.length; wi++) {
+              a.carRig.wheels[wi].rotation.x += wheelStep;
+            }
           }
         } else if (a.fallbackMesh) {
           a.fallbackMesh.position.set(a.x, a.y, a.z);
@@ -816,6 +1311,61 @@ export class RaceSystem {
     return 0;
   }
 
+  private resolvePlayerYaw(
+    playerPos: { x: number; y: number; z: number },
+    explicitYaw?: number,
+  ): number {
+    if (typeof explicitYaw === 'number' && Number.isFinite(explicitYaw)) {
+      this.lastPlayerYaw = explicitYaw;
+    } else if (this.hasPrevPlayerPos) {
+      const dx = playerPos.x - this.prevPlayerX;
+      const dz = playerPos.z - this.prevPlayerZ;
+      if (dx * dx + dz * dz > 0.0001) {
+        this.lastPlayerYaw = Math.atan2(dx, dz);
+      }
+    }
+    this.prevPlayerX = playerPos.x;
+    this.prevPlayerZ = playerPos.z;
+    this.hasPrevPlayerPos = true;
+    return this.lastPlayerYaw;
+  }
+
+  private pushGhostSample(
+    t: number,
+    playerPos: { x: number; y: number; z: number },
+    yaw: number,
+  ): void {
+    if (this.currentLapSamples.length >= GHOST_MAX_SAMPLES_PER_LAP) return;
+    this.currentLapSamples.push({
+      t: round2(t),
+      x: round2(playerPos.x),
+      y: round2(playerPos.y),
+      z: round2(playerPos.z),
+      yaw: round3(yaw),
+    });
+  }
+
+  private finalizeCompletedLap(
+    race: RaceDefinition,
+    playerPos: { x: number; y: number; z: number },
+    yaw: number,
+  ): void {
+    const lapTimeSec = round2(this.lapElapsedSec);
+    if (lapTimeSec > 0 && this.currentLapSamples.length > 0) {
+      const last = this.currentLapSamples[this.currentLapSamples.length - 1];
+      if (this.lapElapsedSec - last.t > 0.001) {
+        this.pushGhostSample(this.lapElapsedSec, playerPos, yaw);
+      }
+      const existing = this.ghostRecords[race.id];
+      if (!existing || lapTimeSec < existing.bestLapSec) {
+        const snapshot = this.currentLapSamples.slice();
+        this.ghostRecords[race.id] = { bestLapSec: lapTimeSec, samples: snapshot };
+        saveGhostRecords(this.ghostRecords);
+        this.activeGhostSamples = snapshot;
+      }
+    }
+  }
+
   startRace(
     id: string,
   ): { title: string; mode: RaceMode; startPos: { x: number; y: number; z: number }; startYaw: number } | null {
@@ -829,10 +1379,23 @@ export class RaceSystem {
     this.lap = 1;
     this.gateIndex = 0;
     this.raceElapsedSec = 0;
+    this.lapElapsedSec = 0;
     this.position = 1;
     this.finishPosition = null;
     this.lastPrizePhp = 0;
     this.resultBannerTimer = 0;
+    this.lastSplitDeltaSec = null;
+    this.lastSplitDeltaTimer = 0;
+    this.runGateSplits = [];
+
+    // Prepare ghost playback from stored best lap (activates on GO)
+    const savedGhost = this.ghostRecords[race.id];
+    this.activeGhostSamples = savedGhost ? savedGhost.samples.slice() : [];
+    this.ghostActive = false;
+    this.currentLapSamples = [];
+    this.sampleAccumSec = 0;
+    this.hasPrevPlayerPos = false;
+    this.lastPlayerYaw = race.startYaw;
 
     const firstGate = race.gates[0];
     const startY =
@@ -845,6 +1408,7 @@ export class RaceSystem {
       firstGate.z - race.startPos.z,
     );
 
+    this.clearGhostRig();
     this.spawnRivals(race);
     this.syncGateVisuals(0, 0);
 
@@ -864,11 +1428,21 @@ export class RaceSystem {
     this.lap = 1;
     this.gateIndex = 0;
     this.raceElapsedSec = 0;
+    this.lapElapsedSec = 0;
     this.distanceToGate = 0;
     this.position = 1;
     this.finishPosition = null;
     this.lastPrizePhp = 0;
     this.resultBannerTimer = 0;
+    this.lastSplitDeltaSec = null;
+    this.lastSplitDeltaTimer = 0;
+    this.runGateSplits = [];
+    this.ghostActive = false;
+    this.activeGhostSamples = [];
+    this.currentLapSamples = [];
+    this.sampleAccumSec = 0;
+    this.hasPrevPlayerPos = false;
+    this.clearGhostRig();
     this.clearRivals();
     this.syncGateVisuals(0, 0);
   }
@@ -878,6 +1452,7 @@ export class RaceSystem {
     playerPos: { x: number; y: number; z: number },
     elapsedSec: number,
     rainIntensity = 0,
+    playerYaw?: number,
   ): RaceUpdateResult {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
 
@@ -889,6 +1464,7 @@ export class RaceSystem {
 
     if (this.status === 'finished') {
       this.resultBannerTimer = Math.max(0, this.resultBannerTimer - safeDt);
+      this.lastSplitDeltaTimer = Math.max(0, this.lastSplitDeltaTimer - safeDt);
       this.syncGateVisuals(elapsedSec, rainIntensity);
       if (this.resultBannerTimer <= 0) {
         this.clearRivals();
@@ -919,6 +1495,13 @@ export class RaceSystem {
       if (this.countdownSec <= 0) {
         this.status = 'racing';
         this.lastCountdownBeep = 0;
+        this.lapElapsedSec = 0;
+        this.sampleAccumSec = 0;
+        this.currentLapSamples = [];
+        const yaw = this.resolvePlayerYaw(playerPos, playerYaw);
+        this.pushGhostSample(0, playerPos, yaw);
+        this.ghostActive = this.activeGhostSamples.length > 0;
+        this.syncGhostVisual();
         return { event: 'go', countdownValue: 0, raceTitle: race.title };
       }
 
@@ -932,6 +1515,15 @@ export class RaceSystem {
 
     // Active racing
     this.raceElapsedSec += safeDt;
+    this.lapElapsedSec += safeDt;
+    this.lastSplitDeltaTimer = Math.max(0, this.lastSplitDeltaTimer - safeDt);
+
+    const yaw = this.resolvePlayerYaw(playerPos, playerYaw);
+    this.sampleAccumSec += safeDt;
+    while (this.sampleAccumSec + 1e-6 >= GHOST_SAMPLE_INTERVAL_SEC) {
+      this.sampleAccumSec -= GHOST_SAMPLE_INTERVAL_SEC;
+      this.pushGhostSample(this.lapElapsedSec, playerPos, yaw);
+    }
 
     const playerProgress = this.computeProgress(
       race,
@@ -951,22 +1543,64 @@ export class RaceSystem {
     let result: RaceUpdateResult = {};
 
     if (dist <= currGate.radius) {
+      // Checkpoint split delta calculation (cumulative gate index across all laps)
+      const cumulativeIdx = (this.lap - 1) * race.gates.length + this.gateIndex;
+      const splitTimeSec = round2(this.raceElapsedSec);
+      this.runGateSplits[cumulativeIdx] = splitTimeSec;
+
+      const existingRec = this.records[race.id];
+      const prevBestSplit =
+        existingRec?.bestGateSplits && cumulativeIdx < existingRec.bestGateSplits.length
+          ? existingRec.bestGateSplits[cumulativeIdx]
+          : 0;
+      if (typeof prevBestSplit === 'number' && Number.isFinite(prevBestSplit) && prevBestSplit > 0) {
+        this.lastSplitDeltaSec = round2(this.raceElapsedSec - prevBestSplit);
+        this.lastSplitDeltaTimer = SPLIT_DELTA_DURATION_SEC;
+      }
+
       if (this.gateIndex + 1 >= race.gates.length) {
+        this.finalizeCompletedLap(race, playerPos, yaw);
+
         if (this.lap >= race.laps) {
           // Race finished!
           this.status = 'finished';
           this.finishPosition = this.position;
           this.lastPrizePhp = this.prizeForPosition(race, this.finishPosition);
           this.resultBannerTimer = RESULT_BANNER_DURATION_SEC;
+          this.ghostActive = false;
+          this.clearGhostRig();
 
-          const existing = this.records[race.id] ?? { bestTimeSec: null, wins: 0 };
-          const roundedTime = Math.round(this.raceElapsedSec * 100) / 100;
+          const existing: RaceRecord = existingRec ?? {
+            bestTimeSec: null,
+            wins: 0,
+            bestGateSplits: [],
+          };
+          const roundedTime = round2(this.raceElapsedSec);
           const nextBest =
             existing.bestTimeSec === null || roundedTime < existing.bestTimeSec
               ? roundedTime
               : existing.bestTimeSec;
           const nextWins = this.finishPosition === 1 ? existing.wins + 1 : existing.wins;
-          this.records[race.id] = { bestTimeSec: nextBest, wins: nextWins };
+          const maxGates = race.laps * race.gates.length;
+          const mergedSplits: number[] = [];
+          for (let si = 0; si < maxGates; si++) {
+            const prev = existing.bestGateSplits[si] ?? 0;
+            const curr = this.runGateSplits[si] ?? 0;
+            if (prev > 0 && curr > 0) {
+              mergedSplits[si] = Math.min(prev, curr);
+            } else if (curr > 0) {
+              mergedSplits[si] = curr;
+            } else if (prev > 0) {
+              mergedSplits[si] = prev;
+            } else {
+              mergedSplits[si] = 0;
+            }
+          }
+          this.records[race.id] = {
+            bestTimeSec: nextBest,
+            wins: nextWins,
+            bestGateSplits: sanitizeGateSplits(mergedSplits, maxGates),
+          };
           saveRaceRecords(this.records);
 
           result = {
@@ -976,8 +1610,14 @@ export class RaceSystem {
             raceTitle: race.title,
           };
         } else {
+          // Start next lap (activate ghost immediately if Lap 1 recorded or prior ghost exists!)
           this.lap += 1;
           this.gateIndex = 0;
+          this.lapElapsedSec = 0;
+          this.sampleAccumSec = 0;
+          this.currentLapSamples = [];
+          this.pushGhostSample(0, playerPos, yaw);
+          this.ghostActive = this.activeGhostSamples.length > 0;
           const nextGate = race.gates[0];
           this.distanceToGate = Math.hypot(nextGate.x - playerPos.x, nextGate.z - playerPos.z);
           result = { event: 'lap', raceTitle: race.title };
@@ -990,11 +1630,13 @@ export class RaceSystem {
       }
     }
 
+    this.syncGhostVisual();
     this.syncGateVisuals(elapsedSec, rainIntensity);
     return result;
   }
 
   getState(): RaceState {
+    const activeGhost = this.activeRace ? this.ghostRecords[this.activeRace.id] : undefined;
     return {
       status: this.status,
       activeRaceId: this.activeRace?.id ?? null,
@@ -1013,12 +1655,17 @@ export class RaceSystem {
       finishPosition: this.finishPosition,
       lastPrizePhp: this.lastPrizePhp,
       resultBannerTimer: this.resultBannerTimer,
+      lastSplitDeltaSec: this.lastSplitDeltaSec,
+      lastSplitDeltaTimer: this.lastSplitDeltaTimer,
+      ghostActive: this.ghostActive,
+      bestLapSec: activeGhost?.bestLapSec ?? null,
     };
   }
 
   getSummaries(): RaceSummary[] {
     return RACE_DEFINITIONS.map((race) => {
       const rec = this.records[race.id];
+      const ghost = this.ghostRecords[race.id];
       return {
         id: race.id,
         title: race.title,
@@ -1029,8 +1676,19 @@ export class RaceSystem {
         prize3rdPhp: race.prize3rdPhp,
         bestTimeSec: rec?.bestTimeSec ?? null,
         wins: rec?.wins ?? 0,
+        bestLapSec: ghost?.bestLapSec ?? null,
+        hasGhost: Boolean(ghost && ghost.samples.length > 0),
       };
     });
+  }
+
+  getPerfStats(): RacePerfStats {
+    return {
+      rivalMeshCount: this.rivalMeshCount,
+      rivalSpotLightCount: this.rivalSpotLightCount,
+      gatePoolCount: this.gateGeometries.length,
+      ghostActive: this.ghostActive,
+    };
   }
 
   getBlips(): RaceBlip[] {
@@ -1068,24 +1726,34 @@ export class RaceSystem {
   }
 
   dispose(): void {
+    this.clearGhostRig();
     this.clearRivals();
 
     if (this.rootGroup && this.scene) {
       this.scene.remove(this.rootGroup);
     }
 
-    for (const g of this.geometries) g.dispose();
-    for (const m of this.materials) m.dispose();
-    this.geometries = [];
-    this.materials = [];
+    for (const g of this.gateGeometries) g.dispose();
+    for (const m of this.gateMaterials) m.dispose();
+    this.gateGeometries = [];
+    this.gateMaterials = [];
+
+    this.fallbackCarGeo?.dispose();
+    this.fallbackCarGeo = null;
+    for (const mat of this.fallbackCarMats.values()) {
+      mat.dispose();
+    }
+    this.fallbackCarMats.clear();
 
     this.rootGroup = null;
     this.rivalGroup = null;
     this.activeGateGroup = null;
     this.activeGateRing = null;
     this.activeGatePillar = null;
+    this.activeGatePillarMat = null;
     this.activeGateBase = null;
     this.previewGateGroup = null;
     this.previewGateRing = null;
+    this.ghostActive = false;
   }
 }

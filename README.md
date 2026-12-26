@@ -29,7 +29,7 @@ Repository: [github.com/michaelzliclican-hub/maynila-vice-archipelago](https://g
 ### Next-Gen Procedural WebGPU Graphics
 - **Procedural TSL PBR Pipeline** — custom Three.js Shading Language (TSL) materials with Sobel-derived normal, roughness, and ambient occlusion maps (zero external texture packs).
 - **3D Interior Parallax Skyscrapers** — multi-room depth cues across CBD glass facades that react to time of day.
-- **3-Cascade CSM Shadows** — configurable 1–3 shadow cascades up to `4096px` resolution with headlight shadows and contact grounding (automatically throttled for smooth framerates).
+- **3-Cascade CSM Shadows** — configurable 1–3 shadow cascades up to `4096px` resolution with headlight shadows, contact grounding (staggered cascade throttling for smooth framerates), and an accurate unclamped real-FPS telemetry counter.
 - **Post-Processing Stack** — GTAO with denoising, screen-space reflections (SSR), HDR Bloom, TRAA+CAS anti-aliasing (or FXAA/off), optional Depth of Field, lens flare, cloud shadows, and speed-reactive motion blur.
 - **Water & Weather Systems** — directional ocean swells with Fresnel reflections and soft wake foam, Monsoon rain with puddle raindrop ripples, four weather presets (`Tropical Sun`, `Manila Sunset`, `Monsoon Storm`, `Neon Night`), and dynamic streetlamp pooling.
 - **Automatic WebGL2 Fallback** — boots on `WebGPURenderer` when available and gracefully falls back to WebGL2 / WebGL on unsupported browsers.
@@ -49,14 +49,21 @@ Repository: [github.com/michaelzliclican-hub/maynila-vice-archipelago](https://g
 - **6 Handcrafted Missions** — *Jeepney Pasada*, *Skyway Express*, *North Harbor Hot Cargo*, *TODA Street Rush*, *Baywalk Coastal Sprint*, and *Evade the Precinct* with checkpoints, timers, and best-time tracking; abandoning pursuit missions clears injected wanted stars automatically.
 - **Stunts, Economy & Baywalk Garage** — live Drift, Big Air, Speed, and Slalom Buoy combos awarding `₱` Pesos to spend on paints, finishes (`gloss`, `metallic`, `matte`), underglow, repairs, and 3-tier tuning (`Engine Power`, `Grip & Brakes`, `Drift Boost`).
 
+#### Racing Circuits & Trophies
+- **3 AI Racing Circuits (2 laps each, 3 rubber-banded rivals, `₱` podium prizes)** — includes best-lap ghost car/boat replay (`localStorage` `maynila_race_ghosts_v1`), live checkpoint split deltas (e.g. `-0.4s` / `+0.4s`), pooled gates/rivals (no AI rival shadow/spotlight overhead), and best times/wins persisted in `localStorage` (`maynila_races_v1`):
+  - *Roxas Sunset Grand Prix* (car) — `₱15,000` / `₱7,500` / `₱3,500`
+  - *BGC Midnight Circuit* (car) — `₱18,000` / `₱9,000` / `₱4,000`
+  - *Manila Bay Bangka Regatta* (boat) — `₱20,000` / `₱10,000` / `₱5,000`
+- **12 Philippine-Themed Trophy Achievements (`₱28,500` total bonuses)** — milestone rewards unlocked dynamically during play (from *Roxas Cruiser* and *Drift Lolo* to *Poblacion Tycoon* and *Grand Prix Champion*) with toast alerts and `localStorage` persistence (`maynila_achievements_v1`).
+
 ### Audio, Photo Mode & AI World Director
-- **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio plus four zero-asset FM stations:
+- **Procedural WebAudio Engine & 4 FM Radio Stations** — synthesized engine/horn/SFX audio (including procedural race & trophy SFX in `AudioEngine.ts`: `playRaceCountdown`, `playLapChime`, `playPodiumFinish`, and `playAchievement`) plus four zero-asset FM stations:
   - `89.9` **Baywalk Lo-Fi** (*Golden Hour on Roxas*)
   - `94.7` **BGC Night Synth** (*Ayala Neon Drift*)
   - `101.3` **Poblacion Funk** (*Jeepney Disco*)
   - `105.1` **Manila Monsoon FM** (*Pasig Mist & Chords*)
 - **Frameless Photo Mode (`P`)** — free orbit/zoom camera, rule-of-thirds composition grid, vignette & DoF controls, 5 live filters (`None`, `Sunset Gold`, `Noir`, `Neon Cyber`, `Tropical Film`), HUD toggle, and PNG export.
-- **`F1` Live World Studio (7 Tabs)** — `Atmos`, `Graphics`, `Garage`, `Spawn`, `Missions`, `I/O` (JSON snapshot save/load), and `AI`.
+- **`F1` Live World Studio (7 Tabs)** — `Atmos`, `Graphics`, `Garage`, `Spawn`, `Missions` (with a `Missions | Races | Trophies` sub-switcher), `I/O` (JSON snapshot save/load), and `AI`.
 - **AI World Director** — natural-language world controller that executes up to 8 structured engine commands per prompt. Runs **offline-first** via a deterministic local command parser with 6 one-click presets, plus an optional bring-your-own-key (**BYOK**) Gemini API mode.
 
 ---
@@ -98,7 +105,7 @@ pnpm dev
 | --- | --- |
 | `pnpm dev` | Start Vite dev server with HMR |
 | `pnpm exec tsc --noEmit` | Run strict TypeScript typecheck (also aliased as `pnpm typecheck`) |
-| `pnpm test -- --run` | Run Vitest unit test suite (15 test files) once |
+| `pnpm test -- --run` | Run Vitest unit test suite (17 test files, 127 tests) once |
 | `pnpm run build` | Build production bundle with vendor chunk splitting (`dist/`) |
 | `pnpm preview` | Preview the production build locally |
 
@@ -121,6 +128,7 @@ src/
 │   ├── WorldDirectorAI.ts        # Offline-first NL command parser + optional BYOK Gemini client
 │   └── types.ts                  # Shared engine types, presets, teleport coordinates & defaults
 ├── gameplay/
+│   ├── AchievementSystem.ts      # 12 Philippine-themed trophy achievements & ₱28,500 bonuses
 │   ├── AmbientPropsSystem.ts     # Festival banderitas & pooled food-cart steam wisps
 │   ├── BoatController.ts         # Marine boat handling & steering
 │   ├── BoatFactory.ts            # Bangka & Outrigger GT geometry builders
@@ -132,6 +140,7 @@ src/
 │   ├── PedestrianSystem.ts       # 36 contoured NPCs w/ phones, bags, hats & domed umbrellas
 │   ├── PlayerController.ts       # Third-person locomotion, vehicle/boat entry & studio cam
 │   ├── ProtagonistFactory.ts     # Concept-grade hero rig, accessories & sunglasses toggle
+│   ├── RaceSystem.ts             # 3 AI racing circuits, pooled gates/rivals, ghosts & splits
 │   ├── StuntComboSystem.ts       # Drift, Big Air, Speed & Slalom Buoy combo scoring
 │   ├── SurfaceFxSystem.ts        # Pooled skidmarks, drift smoke & tire spray
 │   ├── TrafficSystem.ts          # Signal-yielding autonomous street traffic
@@ -157,7 +166,7 @@ src/
 ├── world/
 │   ├── CityBuilder.ts            # Procedural districts, Skyway, bridges, pier & dressing
 │   └── CityLayout.ts             # Road grid, district bounds, stalls & spawn coordinates
-└── __tests__/                    # 15 Vitest suites covering physics, AI, economy & systems
+└── __tests__/                    # 17 Vitest suites (127 tests) covering physics, AI, economy & systems
 ```
 
 ---

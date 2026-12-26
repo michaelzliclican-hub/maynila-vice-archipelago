@@ -420,6 +420,8 @@ export interface RaceSummary {
   prize3rdPhp: number;
   bestTimeSec: number | null;
   wins: number;
+  bestLapSec: number | null;
+  hasGhost: boolean;
 }
 
 export interface RaceState {
@@ -440,6 +442,10 @@ export interface RaceState {
   finishPosition: number | null;
   lastPrizePhp: number;
   resultBannerTimer: number;
+  lastSplitDeltaSec: number | null;
+  lastSplitDeltaTimer: number;
+  ghostActive: boolean;
+  bestLapSec: number | null;
 }
 
 export interface AchievementSummary {
